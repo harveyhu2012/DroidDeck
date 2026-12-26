@@ -72,6 +72,12 @@ class HumbleRefusalTest {
         for (second in listOf(0, 500)) {
             assertThrows(HumbleApi.SessionExpired::class.java) { run(listOf(HumbleApi.Answer(401, ""), HumbleApi.Answer(second, ""))) }
         }
+        assertThrows(HumbleApi.SessionExpired::class.java) {
+            HumbleApi.retried("links", { "id" }, {}, { true }, object : (String) -> HumbleApi.Answer {
+                var calls = 0
+                override fun invoke(id: String) = HumbleApi.Answer(if (calls++ == 0) 401 else 200, "")
+            }) { accept(it, false); null }
+        }
         val failed = assertThrows(IllegalStateException::class.java) { run(listOf(HumbleApi.Answer(500, ""), HumbleApi.Answer(503, ""))) }
         assertEquals("Humble action search failed (503)", failed.message)
     }

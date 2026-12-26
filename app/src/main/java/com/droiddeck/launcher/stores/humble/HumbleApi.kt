@@ -146,7 +146,7 @@ internal object HumbleApi {
         }
         val answer = send(fresh)
         read(answer)?.let { return it }
-        if (!answer.ok && !answer.challenged) read(first)
+        if (!answer.challenged) read(first)
         throw actionFailed(name, answer)
     }
 
@@ -214,7 +214,7 @@ internal object HumbleApi {
     /** Signed links for an entry's files: product, then variant key, then the file's web path. */
     fun signedUrls(context: Context, itemId: String, session: Int): JSONObject {
         val url = "$LIBRARY/content/$itemId"
-        val payload = withAction(context, SIGNED_ACTION, null, { text(context, url) }, { id ->
+        val payload = withAction(context, SIGNED_ACTION, session, { text(context, url) }, { id ->
             request(context, url, "POST", JSONArray().put(JSONArray().put(itemId)).toString().toByteArray(), "text/plain;charset=UTF-8",
                 mapOf("Next-Action" to id, "Accept" to "text/x-component"))
         }) { answer ->

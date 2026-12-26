@@ -39,6 +39,7 @@ internal class HumbleInstaller(
     private val unpacker = StoreArchiveUnpacker(app, cancelled, "Humble", R.string.stores_gamejolt_archive, R.string.stores_gamejolt_extract_failed, "humble-unrar")
 
     private var queue: DownloadQueue.JobHandle? = null
+    private var account = ""
 
     /** Whether the install should stop: its own cancel, or the queue's when the queue cancelled before handing over the job. */
     private fun stopped(): Boolean {
@@ -50,6 +51,7 @@ internal class HumbleInstaller(
         queue = handle
         if (stopped()) return null
         if (!HumbleAuth.signedIn(app)) throw IllegalStateException(app.getString(R.string.stores_sync_sign_in))
+        account = HumbleAuth.email(app)
         val itemId = item.extra[HumbleLibrary.ITEM_ID].orEmpty().ifBlank { throw IllegalStateException(app.getString(R.string.stores_humble_not_owned)) }
         val before = StoreGameSidecar.read(folder)
         previous = before
@@ -78,7 +80,7 @@ internal class HumbleInstaller(
             handle.stage(DownloadStage.INSTALL)
             install(archive, filename, linux, handle, resuming)
         } catch (t: Throwable) {
-            if (!stopped()) dropCaches(scratch)
+            if (!stopped() && t !is HumbleApi.BrowserCheck) dropCaches(scratch)
             throw t
         }
         if (exe == null) {
@@ -182,11 +184,15 @@ internal class HumbleInstaller(
             val have = target.length()
             if (trustListing && expected > 0 && have == expected) return
             val session = HumbleAuth.generation
+            if (!HumbleAuth.email(app).equals(account, ignoreCase = true)) throw IllegalStateException(app.getString(R.string.stores_sync_sign_in))
             val url = try {
                 HumbleApi.signedUrl(app, itemId, build.variant.key, build.file.web, session)
             } catch (e: HumbleApi.SessionExpired) {
                 HumbleAuth.markExpired(session)
                 throw IllegalStateException(app.getString(R.string.stores_sync_sign_in))
+            } catch (e: HumbleApi.AccountChanged) {
+                if (attempt == 3) throw e
+                continue
             } ?: throw IllegalStateException(app.getString(R.string.stores_humble_no_link))
             var conn: HttpURLConnection? = null
             try {
