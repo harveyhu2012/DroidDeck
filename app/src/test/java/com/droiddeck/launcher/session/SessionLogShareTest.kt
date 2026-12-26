@@ -49,6 +49,11 @@ class SessionLogShareTest {
             SessionPerformanceLog.clearStandalone(context, token)
             assertTrue("Clear Logs must not stop or delete an opted-in active recording", active!!.isFile)
             assertTrue(active!!.readText().startsWith("elapsed_ms,interval_seconds"))
+            assertTrue(SessionPerformanceLog.hasRecorderProvenance(context, active!!))
+            val afterClear = SessionPerformanceLog.clearToken(context)
+            assertEquals(token.generation, afterClear.generation)
+            assertEquals(token.output, afterClear.output)
+            assertTrue(SessionPerformanceLog.hasRecorderProvenance(context, afterClear.output!!))
         } finally {
             SessionPerformanceLog.stop(context, preserveCsvOnly = false)
             active?.let { file ->
@@ -58,6 +63,20 @@ class SessionLogShareTest {
             }
             folder.deleteRecursively()
             SessionPrefs.setPerformanceBenchmarkLogs(context, originalConsent)
+        }
+    }
+
+    @Test fun ordinaryDiagnosticsAreDeletedWhenClearedMarkerCannotBeWritten() {
+        val folder = tmp.newFolder("marker-write-failure")
+        val csv = File(folder, SessionPerformanceLog.FILE).apply { writeText("benchmark") }
+        val ordinary = File(folder, "app.log").apply { writeText("ordinary diagnostics") }
+        File(folder, ".diagnostics-cleared").mkdir()
+        try {
+            assertTrue(SessionArtifacts.clearOrdinaryLogsPreservingBenchmark(folder, csv))
+            assertFalse(ordinary.exists())
+            assertTrue(csv.isFile)
+        } finally {
+            folder.deleteRecursively()
         }
     }
 
