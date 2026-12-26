@@ -68,6 +68,14 @@ class HumbleRefusalTest {
         assertEquals("Humble action not found", failed.cause?.message)
     }
 
+    @Test fun aSignOutIsStillSeenWhenTheSecondAnswerSaysNothing() {
+        for (second in listOf(0, 500)) {
+            assertThrows(HumbleApi.SessionExpired::class.java) { run(listOf(HumbleApi.Answer(401, ""), HumbleApi.Answer(second, ""))) }
+        }
+        val failed = assertThrows(IllegalStateException::class.java) { run(listOf(HumbleApi.Answer(500, ""), HumbleApi.Answer(503, ""))) }
+        assertEquals("Humble action search failed (503)", failed.message)
+    }
+
     @Test fun aBrowserCheckKeepsTheActionThatWorks() {
         for (code in listOf(401, 403, 429, 503)) {
             val used = mutableListOf<String>()
