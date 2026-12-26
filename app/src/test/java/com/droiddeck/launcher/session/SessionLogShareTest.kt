@@ -84,7 +84,7 @@ class SessionLogShareTest {
         val context = RuntimeEnvironment.getApplication()
         val folder = File(com.droiddeck.launcher.runtime.LinuxRuntime.logDir(context),
             "9999-12-31-04-cleared-before-collector").apply { mkdirs() }
-        val marker = File(folder, ".diagnostics-cleared").apply { writeText("ordinary diagnostics intentionally cleared\\n") }
+        val marker = File(folder, ".diagnostics-cleared").apply { writeText("ordinary diagnostics intentionally cleared\n") }
         val previousRunning = SessionState.running
         try {
             SessionState.running = false

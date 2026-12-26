@@ -981,7 +981,7 @@ object SessionArtifacts {
     internal fun clearOrdinaryLogsPreservingBenchmark(folder: File, csv: File): Boolean {
         val clearedMarker = File(folder, DIAGNOSTICS_CLEARED_MARKER)
         try {
-            clearedMarker.writeText("ordinary diagnostics intentionally cleared\\n")
+            clearedMarker.writeText("ordinary diagnostics intentionally cleared\n")
         } catch (error: Exception) {
             // The marker protects against later recovery, but its failure must not prevent
             // unlinking ordinary diagnostics when the benchmark itself cannot be retired.
