@@ -125,6 +125,7 @@ object EaLsx {
     private const val UNTRUSTED_IDLE_MS = 10 * 60 * 1000
     private const val MAX_NOTED_REQUESTS = 40
     private const val MAX_NOTED_LENGTH = 80
+    private val NOTED_ATTRIBUTES = mapOf("GetSetting" to "SettingId", "GetGameInfo" to "GameInfoId")
 
     private fun accept(socket: ServerSocket) {
         while (!socket.isClosed) {
@@ -243,7 +244,7 @@ object EaLsx {
                 for (frame in frames(pending, session.key)) {
                     for (one in Regex("<LSX>.*?</LSX>", RegexOption.DOT_MATCHES_ALL).findAll(frame)) {
                         val message = parse(one.value) ?: continue
-                        val asked = listOfNotNull(message.name, message.attrs["SettingId"] ?: message.attrs["GameInfoId"]).joinToString(" ").take(MAX_NOTED_LENGTH)
+                        val asked = noted(message)
                         if (seen.size < MAX_NOTED_REQUESTS && seen.add(asked)) note("request $asked")
                         val reply = runCatching { answer(session, message) }
                             .onFailure { note("${message.name} failed: ${it.javaClass.simpleName}") }.getOrNull()
@@ -339,6 +340,10 @@ object EaLsx {
     }
 
     private fun now() = LocalDateTime.now(ZoneOffset.UTC).format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
+
+    internal fun noted(message: Message): String =
+        listOfNotNull(message.name, NOTED_ATTRIBUTES[message.name]?.let(message.attrs::get)).joinToString(" ")
+            .replace(Regex("[^A-Za-z0-9_.: -]"), "?").take(MAX_NOTED_LENGTH)
 
     internal fun events(session: Session, m: Message): List<String> {
         if (m.name != "GetProfile" || session.toldSignedIn || session.profiledUser.isEmpty()) return emptyList()

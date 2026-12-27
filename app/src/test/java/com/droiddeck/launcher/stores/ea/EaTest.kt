@@ -223,6 +223,15 @@ class EaTest {
         )
     }
 
+    @Test fun aNotedRequestNamesOnlyKnownDetailsOnOneLine() {
+        fun noted(body: String) = EaLsx.noted(EaLsx.parse("<LSX><Request recipient=\"EbisuSDK\" id=\"4\">$body</Request></LSX>")!!)
+        assertEquals("GetSetting ENVIRONMENT", noted("<GetSetting SettingId=\"ENVIRONMENT\"/>"))
+        assertEquals("GetGameInfo LANGUAGES", noted("<GetGameInfo GameInfoId=\"LANGUAGES\"/>"))
+        assertEquals("GetProfile", noted("<GetProfile SettingId=\"made up\" GameInfoId=\"made up\"/>"))
+        assertEquals("GetSetting a??b", noted("<GetSetting SettingId=\"a&#13;&#10;b\"/>"))
+        assertEquals(80, noted("<GetSetting SettingId=\"${"x".repeat(500)}\"/>").length)
+    }
+
     @Test fun lsxRequestsAreParsed() {
         val m = EaLsx.parse("<LSX><Request recipient=\"EbisuSDK\" id=\"4\"><GetSetting SettingId=\"ENVIRONMENT\" version=\"\"/></Request></LSX>")!!
         assertEquals("GetSetting", m.name)
