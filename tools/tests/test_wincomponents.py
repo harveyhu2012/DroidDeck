@@ -18,6 +18,12 @@ class WinComponentsTest(unittest.TestCase):
                    '<assemblyBinding xmlns="urn:schemas-microsoft-com:asm.v1"><probing privatePath="bin"/></assemblyBinding>'
                    '</runtime></configuration>')
 
+    def test_registry_text_outside_the_basic_plane_is_written_as_two_units(self):
+        text = "C:\\\u00e9\\\U0001f3ae\\a.exe"
+        self.assertEqual("C:\\\\\\x00e9\\\\\\xd83c\\xdfae\\\\a.exe", MODULE["reg_escape"](text))
+        self.assertEqual(text, MODULE["reg_unescape"](MODULE["reg_escape"](text)))
+        self.assertEqual("\ud83c", MODULE["reg_unescape"](MODULE["reg_escape"]("\ud83c")))
+
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         root = Path(self.tmp.name)

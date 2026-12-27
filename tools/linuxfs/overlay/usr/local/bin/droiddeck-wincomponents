@@ -234,7 +234,8 @@ def reg_escape(text, extra=""):
         elif ch == "\0":
             out.append("\\0")
         elif ch < " " or ch > "~":
-            out.append("\\x%04x" % ord(ch))
+            units = ch.encode("utf-16-le", "surrogatepass")
+            out.extend("\\x%04x" % int.from_bytes(units[at:at + 2], "little") for at in range(0, len(units), 2))
         else:
             out.append(ch)
     return "".join(out)
@@ -257,7 +258,7 @@ def reg_unescape(text):
                 continue
         out.append({"n": "\n", "r": "\r", "t": "\t", "0": "\0"}.get(nxt, nxt))
         i += 2
-    return "".join(out)
+    return "".join(out).encode("utf-16-le", "surrogatepass").decode("utf-16-le", "surrogatepass")
 
 
 def reg_key_line(key):

@@ -208,8 +208,13 @@ def reg_escape(value):
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
+@functools.lru_cache(maxsize=None)
+def hive_module():
+    return runpy.run_path(str(Path(__file__).resolve().with_name("droiddeck-wincomponents")))
+
+
 def hive_escape(value):
-    return "".join(ch if " " <= ch <= "~" else "\\x%04x" % ord(ch) for ch in reg_escape(value))
+    return reg_escape(value) if value.isascii() and value.isprintable() else hive_module()["reg_escape"](value)
 
 
 class RegistryUnfinished(OSError):
@@ -312,7 +317,10 @@ def has_value(reg, key, name, value=None):
             last = row
     if last is None:
         return False
-    return value is None or last == '"%s"="%s"' % (name, reg_escape(value))
+    if value is None or last == '"%s"="%s"' % (name, hive_escape(value)):
+        return True
+    stored = re.fullmatch(r'"((?:[^"\\]|\\.)*)"', last[len(name) + 3:])
+    return stored is not None and hive_module()["reg_unescape"](stored.group(1)) == value
 
 
 def provision_prefix(compat_data, wait=SERVER_WAIT):
@@ -1837,8 +1845,7 @@ def ea_client_paths(pfx):
             paths[section] = found.group(1)
     if not paths:
         return paths
-    unescape = runpy.run_path(str(Path(__file__).resolve().with_name("droiddeck-wincomponents")))["reg_unescape"]
-    return {key: unescape(path) for key, path in paths.items()}
+    return {key: hive_module()["reg_unescape"](path) for key, path in paths.items()}
 
 
 def ea_kept_clients(pfx):
@@ -1865,12 +1872,12 @@ def ea_client_installed(pfx, path):
     return any(found is not None and found.is_file() for found in (find_case(pfx / "drive_c", place) for place in places))
 
 
-def ea_give_back_client(compat_data):
+def ea_give_back_client(compat_data, wait=SERVER_WAIT):
     pfx = Path(compat_data) / "pfx"
     kept = ea_kept_clients(pfx) if compat_data else {}
     if not kept:
         return
-    if not wait_for_server(pfx):
+    if not wait_for_server(pfx, wait):
         log("ea: the prefix is still in use, the EA app's client path goes back at a later launch")
         return
     try:
@@ -1887,7 +1894,8 @@ def ea_give_back_client(compat_data):
 def ea_restore_client(pfx, kept):
     current = ea_client_paths(pfx)
     ours = {key: path for key, path in kept.items()
-            if current.get(key) == EA_CLIENT or (key not in current and ea_client_installed(pfx, path))}
+            if current.get(key) == EA_CLIENT or
+            (ea_client_installed(pfx, path) and not (key in current and ea_client_installed(pfx, current[key])))}
     restored = True
     for key, path in ours.items():
         try:
@@ -2744,6 +2752,8 @@ def main(argv):
                 if status:
                     log("ea desktop: " + status)
             return rc
+        if compat_data and (Path(compat_data) / "pfx" / EA_OTHER_CLIENT).is_file():
+            ea_give_back_client(compat_data, wait=0)
         return 0
     folder, sidecar = found
     store, game = str(sidecar.get("store")), str(sidecar.get("id"))

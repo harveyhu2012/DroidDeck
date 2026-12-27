@@ -210,6 +210,22 @@ class EaHook(unittest.TestCase):
             self.assertEqual(kept, store.ea_client_paths(compat / 'pfx'))
             self.assertFalse((compat / 'pfx' / store.EA_OTHER_CLIENT).exists())
 
+    def test_a_direct_start_of_the_game_gives_the_kept_client_path_back_without_waiting(self):
+        for busy in (False, True):
+            with self.subTest(busy=busy), tempfile.TemporaryDirectory() as tmp:
+                compat, _, _ = self.ea_prefix(tmp, store.reg_escape(store.EA_CLIENT))
+                pfx = compat / 'pfx'
+                before = store.ea_client_paths(pfx)
+                kept = {key: 'C:\\EA.exe' for key in before}
+                (pfx / store.EA_OTHER_CLIENT).write_text(json.dumps(kept))
+                with patch.dict('os.environ', {'STEAM_COMPAT_DATA_PATH': str(compat)}), \
+                        patch.object(store, 'repair_waits', return_value=False), \
+                        patch.object(store, 'wait_for_server', return_value=not busy) as waited:
+                    self.assertEqual(0, store.main(['/games/plain/game.exe']))
+                waited.assert_called_once_with(pfx, 0)
+                self.assertEqual(before if busy else kept, store.ea_client_paths(pfx))
+                self.assertEqual(kept if busy else {}, store.ea_kept_clients(pfx))
+
     def test_a_client_path_lost_in_a_registry_repair_comes_back_while_the_ea_app_is_installed(self):
         for installed in (True, False):
             with self.subTest(installed=installed), tempfile.TemporaryDirectory() as tmp:
@@ -270,6 +286,38 @@ class EaHook(unittest.TestCase):
                 store.ea_give_back_client(str(compat))
             self.assertEqual(kept, store.ea_client_paths(pfx))
             self.assertEqual(6, reg.read_text().count('"ClientPath"="C:\\\\EA\\x00e9\\\\EALauncher.exe"'))
+
+    def test_a_written_value_outside_ascii_is_found_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            _, reg, _ = self.ea_prefix(tmp, store.reg_escape(store.EA_CLIENT))
+            key = next(iter(store.ea_client_paths(reg.parent)))
+            path = 'C:\\Jeux \u00e9\\\U0001f3ae\\"EA".exe'
+            with patch.object(store, 'repair_waits', return_value=False):
+                self.assertTrue(store.set_value(reg, key, 'ClientPath', path))
+            self.assertIn('\\xd83c\\xdfae', reg.read_text())
+            self.assertEqual(path, store.ea_client_paths(reg.parent)[key])
+            self.assertTrue(store.has_value(reg, key, 'ClientPath', path))
+            self.assertFalse(store.has_value(reg, key, 'ClientPath', path + 'x'))
+            reg.write_text(reg.read_text() + '\n%s\n"ClientPath"="C:\\\\\u00e9"\n' % key)
+            self.assertTrue(store.has_value(reg, key, 'ClientPath', 'C:\\\u00e9'))
+
+    def test_an_older_client_path_brought_back_by_a_registry_repair_gives_way_to_the_kept_one(self):
+        for older_installed in (False, True):
+            with self.subTest(older_installed=older_installed), tempfile.TemporaryDirectory() as tmp:
+                older = 'C:\\Older\\EALauncher.exe'
+                compat, _, _ = self.ea_prefix(tmp, store.reg_escape(older))
+                pfx = compat / 'pfx'
+                newer = 'C:\\Newer\\EALauncher.exe'
+                before = store.ea_client_paths(pfx)
+                (pfx / store.EA_OTHER_CLIENT).write_text(json.dumps({key: newer for key in before}))
+                for name in ('Newer',) + (('Older',) if older_installed else ()):
+                    program = pfx / 'drive_c' / name / 'EALauncher.exe'
+                    program.parent.mkdir(parents=True)
+                    program.write_text('')
+                with patch.object(store, 'repair_waits', return_value=False):
+                    store.ea_give_back_client(str(compat))
+                self.assertEqual({older if older_installed else newer}, set(store.ea_client_paths(pfx).values()))
+                self.assertFalse((pfx / store.EA_OTHER_CLIENT).exists())
 
     def test_a_client_path_that_cannot_be_written_keeps_the_record_and_the_others_are_tried(self):
         with tempfile.TemporaryDirectory() as tmp:
