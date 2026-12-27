@@ -165,6 +165,31 @@ class EaTest {
         }
     }
 
+    @Test fun aGameIsToldOnceThatItsPlayerIsSignedIn() {
+        fun session(claims: Boolean) = EaLsx.Session(java.net.Socket(), java.io.ByteArrayOutputStream(), false, unverifiable = true).apply { claimed = claims }
+        val profile = lsx("<GetProfile index=\"0\"/>")
+        EaLsx.account = LsxAccount
+        try {
+            val game = session(true)
+            assertEquals(emptyList<String>(), EaLsx.events(game, lsx("<GetConfig/>")))
+            assertEquals(
+                listOf(
+                    "<LSX><Event sender=\"EbisuSDK\"><Login IsLoggedIn=\"true\" UserIndex=\"0\" LoginReasonCode=\"ALREADY_ONLINE\"/></Event></LSX>",
+                    "<LSX><Event sender=\"EbisuSDK\"><OnlineStatusEvent isOnline=\"true\"/></Event></LSX>",
+                ),
+                EaLsx.events(game, profile),
+            )
+            assertEquals(emptyList<String>(), EaLsx.events(game, profile))
+            assertEquals(emptyList<String>(), EaLsx.events(session(false), profile))
+            EaLsx.account = object : EaLsx.Account by LsxAccount { override val userId = "" }
+            assertEquals(emptyList<String>(), EaLsx.events(session(true), profile))
+            EaLsx.account = null
+            assertEquals(emptyList<String>(), EaLsx.events(session(true), profile))
+        } finally {
+            EaLsx.account = null
+        }
+    }
+
     @Test fun getSettingsAnswersWithTheSdksSettingsType() {
         val session = EaLsx.Session(java.net.Socket(), java.io.ByteArrayOutputStream(), false)
         assertEquals(

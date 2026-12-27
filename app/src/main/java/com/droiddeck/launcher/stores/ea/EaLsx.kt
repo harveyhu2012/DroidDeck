@@ -122,6 +122,7 @@ object EaLsx {
     private val open = java.util.Collections.newSetFromMap(java.util.concurrent.ConcurrentHashMap<Socket, Boolean>())
     private const val HANDSHAKE_TIMEOUT_MS = 15_000
     private const val UNTRUSTED_IDLE_MS = 10 * 60 * 1000
+    private const val MAX_NOTED_REQUESTS = 40
 
     private fun accept(socket: ServerSocket) {
         while (!socket.isClosed) {
@@ -199,6 +200,7 @@ object EaLsx {
         var key: ByteArray? = null
         @Volatile var trusted = false
         var pending: ByteArray? = null
+        var signedIn = false
 
         /** A peer Android names as another app never gets account data; one Android cannot name is judged by its claim alone. */
         val mayTrust get() = (verified || unverifiable) && claimed
@@ -238,10 +240,12 @@ object EaLsx {
                 for (frame in frames(pending, session.key)) {
                     for (one in Regex("<LSX>.*?</LSX>", RegexOption.DOT_MATCHES_ALL).findAll(frame)) {
                         val message = parse(one.value) ?: continue
-                        if (seen.add(message.name)) note("request ${message.name}")
+                        val asked = listOfNotNull(message.name, message.attrs["SettingId"] ?: message.attrs["GameInfoId"]).joinToString(" ")
+                        if (seen.size < MAX_NOTED_REQUESTS && seen.add(asked)) note("request $asked")
                         val reply = runCatching { answer(session, message) }
                             .onFailure { note("${message.name} failed: ${it.javaClass.simpleName}") }.getOrNull()
                         if (reply != null) session.send("<LSX><Response sender=\"${esc(message.recipient)}\" id=\"${esc(message.id)}\">$reply</Response></LSX>")
+                        events(session, message).forEach(session::send)
                         session.pending?.let { session.key = it; session.pending = null }
                         if (session.key != null) {
                             val idle = if (session.trusted) 0 else UNTRUSTED_IDLE_MS
@@ -332,6 +336,16 @@ object EaLsx {
     }
 
     private fun now() = LocalDateTime.now(ZoneOffset.UTC).format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
+
+    internal fun events(session: Session, m: Message): List<String> {
+        if (m.name != "GetProfile" || session.signedIn || !(session.trusted || session.claimed) || account?.userId.isNullOrEmpty()) return emptyList()
+        session.signedIn = true
+        note("told the game its player is signed in")
+        return listOf(
+            tag("Login", "IsLoggedIn" to true, "UserIndex" to 0, "LoginReasonCode" to "ALREADY_ONLINE"),
+            tag("OnlineStatusEvent", "isOnline" to true),
+        ).map { "<LSX><Event sender=\"EbisuSDK\">$it</Event></LSX>" }
+    }
 
     internal fun answer(session: Session, m: Message): String? {
         val g = game
