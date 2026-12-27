@@ -228,6 +228,44 @@ class EaHook(unittest.TestCase):
                 self.assertEqual(kept if installed else {}, store.ea_client_paths(pfx))
                 self.assertFalse((pfx / store.EA_OTHER_CLIENT).exists())
 
+    def test_a_lost_client_path_comes_back_when_the_ea_app_only_has_its_versioned_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat, reg, _ = self.ea_prefix(tmp, store.reg_escape(store.EA_CLIENT))
+            pfx = compat / 'pfx'
+            client = self.EA_APP.replace('\\\\', '\\')
+            kept = {key: client for key in store.ea_client_paths(pfx)}
+            (pfx / store.EA_OTHER_CLIENT).write_text(json.dumps(kept))
+            reg.write_text('WINE REGISTRY Version 2\n')
+            inner = pfx / store.EA_DESKTOP_PARENT / '13.500.0.1/EA Desktop'
+            inner.mkdir(parents=True)
+            for program in ('EADesktop.exe', 'EALauncher.exe'):
+                (inner / program).write_text('')
+            with patch.object(store, 'repair_waits', return_value=False):
+                store.ea_give_back_client(str(compat))
+            self.assertEqual(kept, store.ea_client_paths(pfx))
+            store.repair_ea_desktop_dir(str(compat))
+            self.assertTrue(store.ea_client_installed(pfx, client))
+            self.assertTrue((pfx / store.EA_DESKTOP_PARENT / 'EA Desktop/EALauncher.exe').is_file())
+
+    def test_a_missing_client_path_is_imported_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat, reg, proton = self.ea_prefix(tmp, store.reg_escape(store.EA_CLIENT))
+            whole = reg.read_text()
+            runs = []
+
+            def fake_run(cmd, **kwargs):
+                runs.append(cmd[5])
+                reg.write_text(whole)
+                return subprocess.CompletedProcess(cmd, 0)
+
+            sidecar = {'id': 'Origin.OFR.50.1', 'title': 'Game'}
+            with patch.object(store.subprocess, 'run', fake_run):
+                self.assertEqual('written', store.ea_registry(Path(tmp), sidecar, str(compat), str(proton)))
+                self.assertEqual('ready', store.ea_registry(Path(tmp), sidecar, str(compat), str(proton)))
+                reg.write_text(whole.rpartition('"ClientPath"')[0])
+                self.assertEqual('written', store.ea_registry(Path(tmp), sidecar, str(compat), str(proton)))
+            self.assertEqual(4, len(runs))
+
     def test_the_kept_client_paths_stay_until_all_of_them_are_back(self):
         with tempfile.TemporaryDirectory() as tmp:
             compat, _, _ = self.ea_prefix(tmp, store.reg_escape(store.EA_CLIENT))

@@ -1816,6 +1816,11 @@ def ea_registry_entries(folder, sidecar):
     return entries
 
 
+def ea_client_keys():
+    return {"[software\\\\" + view + key + "]" for view in ("", "wow6432node\\\\")
+            for key in ("origin", "electronic arts\\\\origin", "electronic arts\\\\ea desktop")}
+
+
 def ea_client_paths(pfx):
     reg, paths, section = pfx / "system.reg", {}, None
     if not reg.is_file():
@@ -1839,8 +1844,16 @@ def ea_kept_clients(pfx):
 
 def ea_client_installed(pfx, path):
     drive, _, relative = path.partition("\\")
-    found = find_case(pfx / "drive_c", relative) if drive.lower() == "c:" else None
-    return found is not None and found.is_file()
+    if drive.lower() != "c:":
+        return False
+    parent, shared, program = relative.replace("\\", "/").rpartition("/EA Desktop/")
+    places = [relative]
+    if shared and ("drive_c/" + parent).lower() == EA_DESKTOP_PARENT.lower():
+        folder = find_case(pfx / "drive_c", parent)
+        versioned = _find_versioned_ea_desktop(folder) if folder is not None else None
+        if versioned is not None:
+            places.append((versioned[1] / program).relative_to(pfx / "drive_c").as_posix())
+    return any(found is not None and found.is_file() for found in (find_case(pfx / "drive_c", place) for place in places))
 
 
 def ea_give_back_client(compat_data):
@@ -1870,7 +1883,8 @@ def ea_registry(folder, sidecar, compat_data, proton, timeout=90, own=True):
     stamp = hashlib.sha256(text.encode("utf-8")).hexdigest()
     marker = pfx / (".droiddeck-ea-registry-" + re.sub(r"[^A-Za-z0-9._-]", "_", str(sidecar.get("id"))))
     try:
-        others = {key: path for key, path in ea_client_paths(pfx).items() if path != EA_CLIENT}
+        current = ea_client_paths(pfx)
+        others = {key: path for key, path in current.items() if path != EA_CLIENT}
         kept = ea_kept_clients(pfx)
         if not own and (others or kept):
             return "left-to-ea-app"
@@ -1878,7 +1892,7 @@ def ea_registry(folder, sidecar, compat_data, proton, timeout=90, own=True):
             part = pfx / (EA_OTHER_CLIENT + ".part")
             part.write_text(json.dumps({**kept, **others}))
             os.replace(part, pfx / EA_OTHER_CLIENT)
-        elif marker.is_file() and marker.read_text() == stamp and (pfx / "system.reg").is_file():
+        elif marker.is_file() and marker.read_text() == stamp and ea_client_keys() <= {key.lower() for key in current}:
             return "ready"
         with guest_tempdir("droiddeck-ea-") as tmp:
             source = Path(tmp) / "registry.reg"
