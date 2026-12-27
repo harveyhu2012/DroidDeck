@@ -48,6 +48,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material.icons.filled.GridView
@@ -212,6 +213,7 @@ internal fun railLabelIcon(key: String): Pair<Int, ImageVector> = when (key) {
     "agent" -> R.string.rail_agent to Icons.Filled.Terminal
     "android-apps" -> R.string.rail_apps to Icons.Filled.Apps
     "setup" -> R.string.rail_setup to Icons.Filled.Settings
+    "files" -> R.string.fm_rail_title to Icons.Filled.Folder
     "storage" -> R.string.rail_storage to Icons.Filled.SdStorage
     "sync" -> R.string.rail_sync to Icons.Filled.Sync
     "decky" -> R.string.rail_decky to DeckyIcon
@@ -231,6 +233,7 @@ internal fun railBadge(s: FrontEndState, key: String, setupNeedsAttention: Boole
     "sync" -> com.droiddeck.launcher.sync.Syncthing.needsAttention
     "updates" -> s.updates.hasUpdate
     PORTS_TAB -> com.droiddeck.launcher.ports.PortsState.updates.isNotEmpty()
+    "components" -> s.protonUpdates
     NavTabs.MORE -> NavTabs.more(s).any { it != NavTabs.MORE && railBadge(s, it, setupNeedsAttention) }
     else -> false
 }
@@ -294,7 +297,7 @@ private fun RailItem(
     )
     val scale by animateFloatAsState(if (pressed) 0.95f else 1f, Motion.sp(0.5f, Spring.StiffnessMedium), label = "railScale")
     val bringIntoView = remember { BringIntoViewRequester() }
-    LaunchedEffect(current) { if (current) bringIntoView.bringIntoView() }
+    LaunchedEffect(current) { if (current) bringIntoView.scrollIntoView() }
     Box(
         contentAlignment = Alignment.Center,
         modifier = Modifier
