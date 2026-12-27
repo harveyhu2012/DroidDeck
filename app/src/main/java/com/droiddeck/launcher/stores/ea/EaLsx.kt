@@ -348,8 +348,9 @@ object EaLsx {
     internal fun events(session: Session, m: Message): List<String> {
         if (m.name != "GetProfile" || session.profiledUser.isEmpty() || session.profiledUser == session.toldUser) return emptyList()
         val who = account ?: return emptyList()
-        if (!who.signedIn || who.userId != session.profiledUser) return emptyList()
-        session.toldUser = who.userId
+        val user = session.profiledUser
+        if (!who.signedIn || who.userId != user) return emptyList()
+        session.toldUser = user
         note("told the game its player is signed in")
         return listOf(
             tag("Login", "IsLoggedIn" to true, "UserIndex" to 0, "LoginReasonCode" to "ALREADY_ONLINE"),
