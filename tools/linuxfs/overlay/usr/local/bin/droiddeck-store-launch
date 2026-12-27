@@ -1922,6 +1922,8 @@ def ea_registry(folder, sidecar, compat_data, proton, timeout=90, own=True):
         if not own and (others or kept):
             return "left-to-ea-app"
         if others:
+            others = {key: path for key, path in others.items()
+                      if ea_client_installed(pfx, path) or not (key in kept and ea_client_installed(pfx, kept[key]))}
             handle, part = tempfile.mkstemp(prefix=EA_OTHER_CLIENT + ".", dir=pfx)
             try:
                 with os.fdopen(handle, "w") as saved:
@@ -2752,7 +2754,7 @@ def main(argv):
                 if status:
                     log("ea desktop: " + status)
             return rc
-        if compat_data and (Path(compat_data) / "pfx" / EA_OTHER_CLIENT).is_file():
+        if compat_data and (Path(compat_data) / "pfx" / EA_OTHER_CLIENT).is_file() and check_registry(compat_data, running_proton()):
             ea_give_back_client(compat_data, wait=0)
         return 0
     folder, sidecar = found

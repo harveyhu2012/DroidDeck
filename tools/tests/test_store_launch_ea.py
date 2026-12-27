@@ -219,12 +219,55 @@ class EaHook(unittest.TestCase):
                 kept = {key: 'C:\\EA.exe' for key in before}
                 (pfx / store.EA_OTHER_CLIENT).write_text(json.dumps(kept))
                 with patch.dict('os.environ', {'STEAM_COMPAT_DATA_PATH': str(compat)}), \
+                        patch.object(store, 'check_registry', return_value=True), \
                         patch.object(store, 'repair_waits', return_value=False), \
                         patch.object(store, 'wait_for_server', return_value=not busy) as waited:
                     self.assertEqual(0, store.main(['/games/plain/game.exe']))
                 waited.assert_called_once_with(pfx, 0)
                 self.assertEqual(before if busy else kept, store.ea_client_paths(pfx))
                 self.assertEqual(kept if busy else {}, store.ea_kept_clients(pfx))
+
+    def test_a_direct_start_repairs_the_registry_before_it_decides_on_the_client_path(self):
+        for repaired in (False, True):
+            with self.subTest(repaired=repaired), tempfile.TemporaryDirectory() as tmp:
+                compat, reg, _ = self.ea_prefix(tmp, store.reg_escape(store.EA_CLIENT))
+                pfx = compat / 'pfx'
+                kept = {key: 'C:\\Kept.exe' for key in store.ea_client_paths(pfx)}
+                (pfx / store.EA_OTHER_CLIENT).write_text(json.dumps(kept))
+                program = pfx / 'drive_c/Installed.exe'
+                program.parent.mkdir(parents=True)
+                program.write_text('')
+
+                def repair(compat_data, proton):
+                    reg.write_text(reg.read_text().replace(store.reg_escape(store.EA_CLIENT), 'C:\\\\Installed.exe'))
+                    return repaired
+
+                with patch.dict('os.environ', {'STEAM_COMPAT_DATA_PATH': str(compat)}), \
+                        patch.object(store, 'check_registry', side_effect=repair), \
+                        patch.object(store, 'repair_waits', return_value=False):
+                    self.assertEqual(0, store.main(['/games/plain/game.exe']))
+                self.assertEqual({'C:\\Installed.exe'}, set(store.ea_client_paths(pfx).values()))
+                self.assertEqual({} if repaired else kept, store.ea_kept_clients(pfx))
+
+    def test_a_missing_client_path_never_replaces_a_kept_one_that_is_installed(self):
+        older, newer = 'C:\\Older\\EALauncher.exe', 'C:\\Newer\\EALauncher.exe'
+        for installed, expected in ((('Newer',), newer), (('Older', 'Newer'), older), ((), older)):
+            with self.subTest(installed=installed), tempfile.TemporaryDirectory() as tmp:
+                compat, reg, proton = self.ea_prefix(tmp, store.reg_escape(older))
+                pfx = compat / 'pfx'
+                (pfx / store.EA_OTHER_CLIENT).write_text(json.dumps({key: newer for key in store.ea_client_paths(pfx)}))
+                for name in installed:
+                    program = pfx / 'drive_c' / name / 'EALauncher.exe'
+                    program.parent.mkdir(parents=True)
+                    program.write_text('')
+
+                def fake_run(cmd, **kwargs):
+                    reg.write_text(reg.read_text().replace(store.reg_escape(older), store.reg_escape(store.EA_CLIENT)))
+                    return subprocess.CompletedProcess(cmd, 0)
+
+                with patch.object(store.subprocess, 'run', fake_run):
+                    self.assertEqual('written', store.ea_registry(Path(tmp), {'id': 'Origin.OFR.50.1', 'title': 'Game'}, str(compat), str(proton)))
+                self.assertEqual({expected}, set(store.ea_kept_clients(pfx).values()))
 
     def test_a_client_path_lost_in_a_registry_repair_comes_back_while_the_ea_app_is_installed(self):
         for installed in (True, False):
