@@ -1215,13 +1215,18 @@ def clear_launch_options(reg):
 class prefix_lock:
     """One launch at a time prepares a prefix: a second launch of the same prefix waits for the first."""
 
-    def __init__(self, compat_data):
+    def __init__(self, compat_data, wait=True):
         self.path = Path(compat_data) / "pfx" / ".droiddeck-launch.lock"
+        self.wait = wait
 
     def __enter__(self):
         import fcntl
         self.handle = open(self.path, "a")
-        fcntl.flock(self.handle, fcntl.LOCK_EX)
+        try:
+            fcntl.flock(self.handle, fcntl.LOCK_EX | (0 if self.wait else fcntl.LOCK_NB))
+        except OSError:
+            self.handle.close()
+            raise
         return self
 
     def __exit__(self, *exc):
@@ -1833,19 +1838,23 @@ def ea_client_keys():
             for key in ("origin", "electronic arts\\\\origin", "electronic arts\\\\ea desktop")}
 
 
-def ea_client_paths(pfx):
-    reg, paths, section = pfx / "system.reg", {}, None
+def ea_client_sections(pfx):
+    reg, spelled, paths, section = pfx / "system.reg", {}, {}, None
     if not reg.is_file():
-        return paths
+        return spelled, paths
     for row in reg.read_text(errors="replace").splitlines():
         if row.startswith("["):
             key = row[:row.rfind("]") + 1]
-            section = key if EA_CLIENT_KEY.fullmatch(key) else None
+            section = spelled.setdefault(key.lower(), key) if EA_CLIENT_KEY.fullmatch(key) else None
         elif section and (found := EA_CLIENT_PATH.match(row)):
             paths[section] = found.group(1)
     if not paths:
-        return paths
-    return {key: hive_module()["reg_unescape"](path) for key, path in paths.items()}
+        return spelled, paths
+    return spelled, {key: hive_module()["reg_unescape"](path) for key, path in paths.items()}
+
+
+def ea_client_paths(pfx):
+    return ea_client_sections(pfx)[1]
 
 
 def ea_kept_clients(pfx):
@@ -1853,7 +1862,10 @@ def ea_kept_clients(pfx):
         kept = json.loads((pfx / EA_OTHER_CLIENT).read_text())
     except (OSError, ValueError):
         return {}
-    return kept if isinstance(kept, dict) else {}
+    if not isinstance(kept, dict):
+        return {}
+    spelled = ea_client_sections(pfx)[0]
+    return {spelled.get(key.lower(), key): path for key, path in kept.items()}
 
 
 def ea_client_installed(pfx, path):
@@ -1874,14 +1886,20 @@ def ea_client_installed(pfx, path):
 
 def ea_give_back_client(compat_data, wait=SERVER_WAIT):
     pfx = Path(compat_data) / "pfx"
-    kept = ea_kept_clients(pfx) if compat_data else {}
-    if not kept:
-        return
-    if not wait_for_server(pfx, wait):
-        log("ea: the prefix is still in use, the EA app's client path goes back at a later launch")
+    if not compat_data or not (pfx / EA_OTHER_CLIENT).is_file():
         return
     try:
-        restored = ea_restore_client(pfx, kept)
+        with prefix_lock(compat_data, wait=wait > 0):
+            kept = ea_kept_clients(pfx)
+            if not kept:
+                return
+            if not wait_for_server(pfx, wait):
+                log("ea: the prefix is still in use, the EA app's client path goes back at a later launch")
+                return
+            restored = ea_restore_client(pfx, kept)
+    except BlockingIOError:
+        log("ea: another launch prepares the prefix, the EA app's client path goes back at a later launch")
+        return
     except OSError as error:
         log("ea: the EA app's client path could not be written back: %s" % type(error).__name__)
         restored = False
@@ -1916,39 +1934,44 @@ def ea_registry(folder, sidecar, compat_data, proton, timeout=90, own=True):
     stamp = hashlib.sha256(text.encode("utf-8")).hexdigest()
     marker = pfx / (".droiddeck-ea-registry-" + re.sub(r"[^A-Za-z0-9._-]", "_", str(sidecar.get("id"))))
     try:
-        current = ea_client_paths(pfx)
-        others = {key: path for key, path in current.items() if path != EA_CLIENT}
-        kept = ea_kept_clients(pfx)
-        if not own and (others or kept):
-            return "left-to-ea-app"
-        if others:
-            others = {key: path for key, path in others.items()
-                      if ea_client_installed(pfx, path) or not (key in kept and ea_client_installed(pfx, kept[key]))}
-            handle, part = tempfile.mkstemp(prefix=EA_OTHER_CLIENT + ".", dir=pfx)
-            try:
-                with os.fdopen(handle, "w") as saved:
-                    saved.write(json.dumps({**kept, **others}))
-                os.replace(part, pfx / EA_OTHER_CLIENT)
-            except OSError:
-                os.unlink(part)
-                raise
-        elif marker.is_file() and marker.read_text() == stamp and ea_client_keys() <= {key.lower() for key in current}:
-            return "ready"
-        with guest_tempdir("droiddeck-ea-") as tmp:
-            source = Path(tmp) / "registry.reg"
-            source.write_bytes(b"\xff\xfe" + text.encode("utf-16-le"))
-            executable = pfx / "drive_c/windows/system32/reg.exe"
-            for view in ("/reg:32", "/reg:64"):
-                run = subprocess.run([proton, "run", str(executable) if executable.is_file() else "reg.exe", "import", windows_path(str(source)), view],
-                                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout)
-                if run.returncode:
-                    return "import-failed"
-        marker.write_text(stamp)
-        return "written"
+        with prefix_lock(compat_data):
+            return ea_registry_locked(pfx, text, stamp, marker, proton, timeout, own)
     except subprocess.TimeoutExpired:
         return "timeout"
     except OSError:
         return "import-failed"
+
+
+def ea_registry_locked(pfx, text, stamp, marker, proton, timeout, own):
+    current = ea_client_paths(pfx)
+    others = {key: path for key, path in current.items() if path != EA_CLIENT}
+    kept = ea_kept_clients(pfx)
+    if not own and (others or kept):
+        return "left-to-ea-app"
+    if others:
+        others = {key: path for key, path in others.items()
+                  if ea_client_installed(pfx, path) or not (key in kept and ea_client_installed(pfx, kept[key]))}
+        handle, part = tempfile.mkstemp(prefix=EA_OTHER_CLIENT + ".", dir=pfx)
+        try:
+            with os.fdopen(handle, "w") as saved:
+                saved.write(json.dumps({**kept, **others}))
+            os.replace(part, pfx / EA_OTHER_CLIENT)
+        except OSError:
+            os.unlink(part)
+            raise
+    elif marker.is_file() and marker.read_text() == stamp and ea_client_keys() <= {key.lower() for key in current}:
+        return "ready"
+    with guest_tempdir("droiddeck-ea-") as tmp:
+        source = Path(tmp) / "registry.reg"
+        source.write_bytes(b"\xff\xfe" + text.encode("utf-16-le"))
+        executable = pfx / "drive_c/windows/system32/reg.exe"
+        for view in ("/reg:32", "/reg:64"):
+            run = subprocess.run([proton, "run", str(executable) if executable.is_file() else "reg.exe", "import", windows_path(str(source)), view],
+                                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=timeout)
+            if run.returncode:
+                return "import-failed"
+    marker.write_text(stamp)
+    return "written"
 
 
 def find_case(folder, relative):
@@ -2414,7 +2437,13 @@ def _find_versioned_ea_desktop(ea_parent):
     return candidates[0][3], candidates[0][4]
 
 
-def repair_ea_desktop_dir(compat_data):
+def repair_ea_desktop(compat_data, wait=SERVER_WAIT):
+    status = repair_ea_desktop_dir(compat_data, wait)
+    if status:
+        log("ea desktop: " + status)
+
+
+def repair_ea_desktop_dir(compat_data, wait=SERVER_WAIT):
     """EA's installer expects an unversioned EA Desktop\\EA Desktop junction pointing at the versioned folder.
     If that junction failed to create (e.g. on an exFAT SD card), link it or rewrite system.reg/user.reg."""
     if not compat_data:
@@ -2458,7 +2487,7 @@ def repair_ea_desktop_dir(compat_data):
             return "linked EA Desktop -> %s" % rel_target
         except OSError:
             pass
-    if not wait_for_server(pfx):
+    if not wait_for_server(pfx, wait):
         return "server running, skipped registry repair"
     total = 0
     with contextlib.suppress(RegistryUnfinished), registry_edit(pfx / "user.reg"):
@@ -2750,12 +2779,11 @@ def main(argv):
             if rc == 0:
                 if settled:
                     ea_give_back_client(compat_data)
-                status = repair_ea_desktop_dir(compat_data)
-                if status:
-                    log("ea desktop: " + status)
+                repair_ea_desktop(compat_data)
             return rc
         if compat_data and (Path(compat_data) / "pfx" / EA_OTHER_CLIENT).is_file() and check_registry(compat_data, running_proton()):
             ea_give_back_client(compat_data, wait=0)
+            repair_ea_desktop(compat_data, wait=0)
         return 0
     folder, sidecar = found
     store, game = str(sidecar.get("store")), str(sidecar.get("id"))
