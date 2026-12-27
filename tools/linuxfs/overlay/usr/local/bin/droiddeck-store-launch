@@ -208,6 +208,10 @@ def reg_escape(value):
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
+def hive_escape(value):
+    return "".join(ch if " " <= ch <= "~" else "\\x%04x" % ord(ch) for ch in reg_escape(value))
+
+
 class RegistryUnfinished(OSError):
     pass
 
@@ -228,7 +232,7 @@ def registry_edit(reg):
 def set_value(reg, key, name, value, now=None):
     if not reg.is_file():
         return False
-    line = '"%s"=' % name + ("dword:%08x" % (value & 0xFFFFFFFF) if isinstance(value, int) else '"%s"' % reg_escape(value))
+    line = '"%s"=' % name + ("dword:%08x" % (value & 0xFFFFFFFF) if isinstance(value, int) else '"%s"' % hive_escape(value))
     if repair_waits(reg):
         log("%s is damaged, %s not written" % (reg.name, name))
         return False
@@ -1830,8 +1834,11 @@ def ea_client_paths(pfx):
             key = row[:row.rfind("]") + 1]
             section = key if EA_CLIENT_KEY.fullmatch(key) else None
         elif section and (found := EA_CLIENT_PATH.match(row)):
-            paths[section] = re.sub(r"\\(.)", r"\1", found.group(1))
-    return paths
+            paths[section] = found.group(1)
+    if not paths:
+        return paths
+    unescape = runpy.run_path(str(Path(__file__).resolve().with_name("droiddeck-wincomponents")))["reg_unescape"]
+    return {key: unescape(path) for key, path in paths.items()}
 
 
 def ea_kept_clients(pfx):
@@ -1846,9 +1853,11 @@ def ea_client_installed(pfx, path):
     drive, _, relative = path.partition("\\")
     if drive.lower() != "c:":
         return False
-    parent, shared, program = relative.replace("\\", "/").rpartition("/EA Desktop/")
+    place = relative.replace("\\", "/")
+    split = place.lower().rfind("/ea desktop/")
+    parent, program = place[:max(split, 0)], place[split + len("/ea desktop/"):]
     places = [relative]
-    if shared and ("drive_c/" + parent).lower() == EA_DESKTOP_PARENT.lower():
+    if split > 0 and ("drive_c/" + parent).lower() == EA_DESKTOP_PARENT.lower():
         folder = find_case(pfx / "drive_c", parent)
         versioned = _find_versioned_ea_desktop(folder) if folder is not None else None
         if versioned is not None:
@@ -1864,14 +1873,30 @@ def ea_give_back_client(compat_data):
     if not wait_for_server(pfx):
         log("ea: the prefix is still in use, the EA app's client path goes back at a later launch")
         return
-    current = ea_client_paths(pfx)
-    ours = {key: path for key, path in kept.items()
-            if current.get(key) == EA_CLIENT or (key not in current and ea_client_installed(pfx, path))}
-    if all([set_value(pfx / "system.reg", key, "ClientPath", path) for key, path in ours.items()]):
-        (pfx / EA_OTHER_CLIENT).unlink(missing_ok=True)
+    try:
+        restored = ea_restore_client(pfx, kept)
+    except OSError as error:
+        log("ea: the EA app's client path could not be written back: %s" % type(error).__name__)
+        restored = False
+    if restored:
         log("ea: the EA app's client path is back in the registry")
     else:
         log("ea: the EA app's client path is not fully back, a later launch tries again")
+
+
+def ea_restore_client(pfx, kept):
+    current = ea_client_paths(pfx)
+    ours = {key: path for key, path in kept.items()
+            if current.get(key) == EA_CLIENT or (key not in current and ea_client_installed(pfx, path))}
+    restored = True
+    for key, path in ours.items():
+        try:
+            restored &= set_value(pfx / "system.reg", key, "ClientPath", path)
+        except OSError:
+            restored = False
+    if restored:
+        (pfx / EA_OTHER_CLIENT).unlink(missing_ok=True)
+    return restored
 
 
 def ea_registry(folder, sidecar, compat_data, proton, timeout=90, own=True):
@@ -1889,9 +1914,14 @@ def ea_registry(folder, sidecar, compat_data, proton, timeout=90, own=True):
         if not own and (others or kept):
             return "left-to-ea-app"
         if others:
-            part = pfx / (EA_OTHER_CLIENT + ".part")
-            part.write_text(json.dumps({**kept, **others}))
-            os.replace(part, pfx / EA_OTHER_CLIENT)
+            handle, part = tempfile.mkstemp(prefix=EA_OTHER_CLIENT + ".", dir=pfx)
+            try:
+                with os.fdopen(handle, "w") as saved:
+                    saved.write(json.dumps({**kept, **others}))
+                os.replace(part, pfx / EA_OTHER_CLIENT)
+            except OSError:
+                os.unlink(part)
+                raise
         elif marker.is_file() and marker.read_text() == stamp and ea_client_keys() <= {key.lower() for key in current}:
             return "ready"
         with guest_tempdir("droiddeck-ea-") as tmp:

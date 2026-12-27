@@ -247,6 +247,45 @@ class EaHook(unittest.TestCase):
             self.assertTrue(store.ea_client_installed(pfx, client))
             self.assertTrue((pfx / store.EA_DESKTOP_PARENT / 'EA Desktop/EALauncher.exe').is_file())
 
+    def test_a_lowercase_client_path_is_found_in_the_versioned_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            pfx = Path(tmp)
+            inner = pfx / store.EA_DESKTOP_PARENT / '13.500.0.1/EA Desktop'
+            inner.mkdir(parents=True)
+            for program in ('EADesktop.exe', 'EALauncher.exe'):
+                (inner / program).write_text('')
+            client = self.EA_APP.replace('\\\\', '\\').lower()
+            self.assertTrue(store.ea_client_installed(pfx, client.replace('eadesktop.exe', 'ealauncher.exe')))
+            self.assertFalse(store.ea_client_installed(pfx, client.rpartition('\\')[0] + '\\missing.exe'))
+
+    def test_a_client_path_outside_ascii_goes_back_as_it_was(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat, reg, _ = self.ea_prefix(tmp, 'C:\\\\EA\\x00e9\\\\EALauncher.exe')
+            pfx = compat / 'pfx'
+            before, kept = reg.read_text(), store.ea_client_paths(pfx)
+            self.assertEqual({'C:\\EA\u00e9\\EALauncher.exe'}, set(kept.values()))
+            (pfx / store.EA_OTHER_CLIENT).write_text(json.dumps(kept))
+            reg.write_text(before.replace('C:\\\\EA\\x00e9\\\\EALauncher.exe', store.reg_escape(store.EA_CLIENT)))
+            with patch.object(store, 'repair_waits', return_value=False):
+                store.ea_give_back_client(str(compat))
+            self.assertEqual(kept, store.ea_client_paths(pfx))
+            self.assertEqual(6, reg.read_text().count('"ClientPath"="C:\\\\EA\\x00e9\\\\EALauncher.exe"'))
+
+    def test_a_client_path_that_cannot_be_written_keeps_the_record_and_the_others_are_tried(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat, _, _ = self.ea_prefix(tmp, store.reg_escape(store.EA_CLIENT))
+            pfx = compat / 'pfx'
+            kept = {key: 'C:\\EA.exe' for key in store.ea_client_paths(pfx)}
+            (pfx / store.EA_OTHER_CLIENT).write_text(json.dumps(kept))
+            results = [OSError('no space')] + [True] * 5
+            with patch.object(store, 'set_value', side_effect=results) as written:
+                store.ea_give_back_client(str(compat))
+            self.assertEqual(6, written.call_count)
+            self.assertEqual(kept, store.ea_kept_clients(pfx))
+            with patch.object(store, 'ea_client_paths', side_effect=OSError('unreadable')):
+                store.ea_give_back_client(str(compat))
+            self.assertEqual(kept, store.ea_kept_clients(pfx))
+
     def test_a_missing_client_path_is_imported_again(self):
         with tempfile.TemporaryDirectory() as tmp:
             compat, reg, proton = self.ea_prefix(tmp, store.reg_escape(store.EA_CLIENT))
@@ -294,6 +333,7 @@ class EaHook(unittest.TestCase):
                     patch.object(store.subprocess, 'run', lambda *a, **k: self.fail('nothing is imported')):
                 self.assertEqual('import-failed', store.ea_registry(Path(tmp), {'id': 'Origin.OFR.50.1'}, str(compat), str(proton)))
             self.assertEqual(saved, store.ea_kept_clients(pfx))
+            self.assertEqual([store.EA_OTHER_CLIENT], [p.name for p in pfx.iterdir() if p.name.startswith(store.EA_OTHER_CLIENT)])
             self.assertEqual(before, reg.read_text())
 
     def test_the_ea_apps_client_path_stays_while_nobody_is_signed_in(self):
