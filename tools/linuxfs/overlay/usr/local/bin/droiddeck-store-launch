@@ -1884,6 +1884,11 @@ def ea_client_installed(pfx, path):
     return any(found is not None and found.is_file() for found in (find_case(pfx / "drive_c", place) for place in places))
 
 
+def ea_client_needs_its_folder(pfx, path):
+    found = find_case(pfx / "drive_c", path.partition("\\")[2])
+    return ea_client_installed(pfx, path) and (found is None or not found.is_file())
+
+
 def ea_give_back_client(compat_data, wait=SERVER_WAIT):
     pfx = Path(compat_data) / "pfx"
     if not compat_data or not (pfx / EA_OTHER_CLIENT).is_file():
@@ -1920,7 +1925,7 @@ def ea_restore_client(pfx, kept):
             restored &= set_value(pfx / "system.reg", key, "ClientPath", path)
         except OSError:
             restored = False
-    if restored:
+    if restored and not any(ea_client_needs_its_folder(pfx, path) for path in ea_client_paths(pfx).values()):
         (pfx / EA_OTHER_CLIENT).unlink(missing_ok=True)
     return restored
 

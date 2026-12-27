@@ -1,4 +1,5 @@
 import base64
+import errno
 import importlib.machinery
 import importlib.util
 import json
@@ -449,6 +450,40 @@ class EaHook(unittest.TestCase):
                 self.assertEqual(0, store.main(['/games/plain/game.exe']))
             self.assertEqual({client}, set(store.ea_client_paths(pfx).values()))
             self.assertTrue((pfx / 'drive_c' / client.split('\\', 1)[1].replace('\\', '/')).is_file())
+
+    def test_a_direct_start_tries_the_folder_again_after_a_full_disk(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat, _, _ = self.ea_prefix(tmp, store.reg_escape(store.EA_CLIENT))
+            pfx = compat / 'pfx'
+            client = self.EA_APP.replace('\\\\', '\\')
+            (pfx / store.EA_OTHER_CLIENT).write_text(json.dumps({key: client for key in store.ea_client_paths(pfx)}))
+            inner = pfx / store.EA_DESKTOP_PARENT / '13.500.0.1/EA Desktop'
+            inner.mkdir(parents=True)
+            for program in ('EADesktop.exe', 'EALauncher.exe'):
+                (inner / program).write_text('')
+            real = tempfile.mkstemp
+
+            def full(*args, **kwargs):
+                if kwargs.get('suffix') == '.dd-new':
+                    raise OSError(errno.ENOSPC, 'full')
+                return real(*args, **kwargs)
+
+            def start():
+                self.assertEqual(0, store.main(['/games/plain/game.exe']))
+
+            with patch.dict('os.environ', {'STEAM_COMPAT_DATA_PATH': str(compat)}), \
+                    patch.object(store.os, 'symlink', side_effect=OSError(errno.EPERM, 'no links')), \
+                    patch.object(store, 'check_registry', return_value=True), patch.object(store, 'repair_waits', return_value=False):
+                with patch.object(store.tempfile, 'mkstemp', side_effect=full):
+                    start()
+                    start()
+                self.assertEqual({client}, set(store.ea_client_paths(pfx).values()))
+                self.assertTrue((pfx / store.EA_OTHER_CLIENT).is_file())
+                start()
+                self.assertEqual({client.replace('\\EA Desktop\\EA Desktop\\', '\\EA Desktop\\13.500.0.1\\EA Desktop\\')},
+                                 set(store.ea_client_paths(pfx).values()))
+                start()
+                self.assertFalse((pfx / store.EA_OTHER_CLIENT).exists())
 
     def test_the_kept_client_paths_stay_until_all_of_them_are_back(self):
         with tempfile.TemporaryDirectory() as tmp:
