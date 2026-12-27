@@ -138,6 +138,7 @@ class EaTest {
         override val userId = "1000000000042"
         override val personaId = "1000000000043"
         override val persona = "Player"
+        override val signedIn = true
         override fun authCode(clientId: String, scope: String?) = "code"
         override fun license(contentId: String, requestTicket: String, ticketEngine: String) = "licence"
         override fun entitlements(group: String) = emptyList<Map<String, String>>()
@@ -165,26 +166,50 @@ class EaTest {
         }
     }
 
+    private fun claimant(claims: Boolean = true) =
+        EaLsx.Session(java.net.Socket(), java.io.ByteArrayOutputStream(), false, unverifiable = true).apply { claimed = claims }
+
     @Test fun aGameIsToldOnceThatItsPlayerIsSignedIn() {
-        fun session(claims: Boolean) = EaLsx.Session(java.net.Socket(), java.io.ByteArrayOutputStream(), false, unverifiable = true).apply { claimed = claims }
         val profile = lsx("<GetProfile index=\"0\"/>")
+        fun ask(session: EaLsx.Session): List<String> {
+            EaLsx.answer(session, profile)
+            return EaLsx.events(session, profile)
+        }
         EaLsx.account = LsxAccount
         try {
-            val game = session(true)
+            val game = claimant()
             assertEquals(emptyList<String>(), EaLsx.events(game, lsx("<GetConfig/>")))
             assertEquals(
                 listOf(
                     "<LSX><Event sender=\"EbisuSDK\"><Login IsLoggedIn=\"true\" UserIndex=\"0\" LoginReasonCode=\"ALREADY_ONLINE\"/></Event></LSX>",
                     "<LSX><Event sender=\"EbisuSDK\"><OnlineStatusEvent isOnline=\"true\"/></Event></LSX>",
                 ),
-                EaLsx.events(game, profile),
+                ask(game),
             )
-            assertEquals(emptyList<String>(), EaLsx.events(game, profile))
-            assertEquals(emptyList<String>(), EaLsx.events(session(false), profile))
+            assertEquals(emptyList<String>(), ask(game))
+            assertEquals(emptyList<String>(), ask(claimant(false)))
             EaLsx.account = object : EaLsx.Account by LsxAccount { override val userId = "" }
-            assertEquals(emptyList<String>(), EaLsx.events(session(true), profile))
+            assertEquals(emptyList<String>(), ask(claimant()))
             EaLsx.account = null
-            assertEquals(emptyList<String>(), EaLsx.events(session(true), profile))
+            assertEquals(emptyList<String>(), ask(claimant()))
+        } finally {
+            EaLsx.account = null
+        }
+    }
+
+    @Test fun aGameIsNotToldOfASignInThatEndedOrChangedAfterItsProfile() {
+        val profile = lsx("<GetProfile index=\"0\"/>")
+        try {
+            EaLsx.account = object : EaLsx.Account by LsxAccount { override val signedIn = false }
+            val expired = claimant()
+            EaLsx.answer(expired, profile)
+            assertEquals(emptyList<String>(), EaLsx.events(expired, profile))
+            EaLsx.account = LsxAccount
+            assertEquals(2, EaLsx.events(expired, profile).size)
+            val switched = claimant()
+            EaLsx.answer(switched, profile)
+            EaLsx.account = object : EaLsx.Account by LsxAccount { override val userId = "1000000000099" }
+            assertEquals(emptyList<String>(), EaLsx.events(switched, profile))
         } finally {
             EaLsx.account = null
         }

@@ -60,6 +60,7 @@ object EaLsx {
         val userId: String
         val personaId: String
         val persona: String
+        val signedIn: Boolean
         fun authCode(clientId: String, scope: String?): String?
         fun license(contentId: String, requestTicket: String, ticketEngine: String): String?
         fun entitlements(group: String): List<Map<String, String>>
@@ -123,6 +124,7 @@ object EaLsx {
     private const val HANDSHAKE_TIMEOUT_MS = 15_000
     private const val UNTRUSTED_IDLE_MS = 10 * 60 * 1000
     private const val MAX_NOTED_REQUESTS = 40
+    private const val MAX_NOTED_LENGTH = 80
 
     private fun accept(socket: ServerSocket) {
         while (!socket.isClosed) {
@@ -200,7 +202,8 @@ object EaLsx {
         var key: ByteArray? = null
         @Volatile var trusted = false
         var pending: ByteArray? = null
-        var signedIn = false
+        var toldSignedIn = false
+        var profiledUser = ""
 
         /** A peer Android names as another app never gets account data; one Android cannot name is judged by its claim alone. */
         val mayTrust get() = (verified || unverifiable) && claimed
@@ -240,7 +243,7 @@ object EaLsx {
                 for (frame in frames(pending, session.key)) {
                     for (one in Regex("<LSX>.*?</LSX>", RegexOption.DOT_MATCHES_ALL).findAll(frame)) {
                         val message = parse(one.value) ?: continue
-                        val asked = listOfNotNull(message.name, message.attrs["SettingId"] ?: message.attrs["GameInfoId"]).joinToString(" ")
+                        val asked = listOfNotNull(message.name, message.attrs["SettingId"] ?: message.attrs["GameInfoId"]).joinToString(" ").take(MAX_NOTED_LENGTH)
                         if (seen.size < MAX_NOTED_REQUESTS && seen.add(asked)) note("request $asked")
                         val reply = runCatching { answer(session, message) }
                             .onFailure { note("${message.name} failed: ${it.javaClass.simpleName}") }.getOrNull()
@@ -338,8 +341,10 @@ object EaLsx {
     private fun now() = LocalDateTime.now(ZoneOffset.UTC).format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss"))
 
     internal fun events(session: Session, m: Message): List<String> {
-        if (m.name != "GetProfile" || session.signedIn || !(session.trusted || session.claimed) || account?.userId.isNullOrEmpty()) return emptyList()
-        session.signedIn = true
+        if (m.name != "GetProfile" || session.toldSignedIn || session.profiledUser.isEmpty()) return emptyList()
+        val who = account ?: return emptyList()
+        if (!who.signedIn || who.userId != session.profiledUser) return emptyList()
+        session.toldSignedIn = true
         note("told the game its player is signed in")
         return listOf(
             tag("Login", "IsLoggedIn" to true, "UserIndex" to 0, "LoginReasonCode" to "ALREADY_ONLINE"),
@@ -371,7 +376,7 @@ object EaLsx {
             "GetProfile" -> tag(
                 "GetProfileResponse",
                 "Persona" to profile?.persona.orEmpty(), "SubscriberLevel" to 0, "CommerceCurrency" to "USD", "IsTrialSubscriber" to false,
-                "Country" to "US", "UserId" to profile?.userId.orEmpty(), "GeoCountry" to "US", "AvatarId" to "", "IsSubscriber" to false,
+                "Country" to "US", "UserId" to profile?.userId.orEmpty().also { session.profiledUser = it }, "GeoCountry" to "US", "AvatarId" to "", "IsSubscriber" to false,
                 "IsSteamSubscriber" to false, "PersonaId" to profile?.personaId.orEmpty(), "IsUnderAge" to false, "UserIndex" to 0,
             )
             "GetSetting" -> tag("GetSettingResponse", "Setting" to when (m.attrs["SettingId"]) {
@@ -435,6 +440,7 @@ object EaLsx {
         private val saved get() = EaAuth.load(app)
         override val userId: String get() = saved?.userId.orEmpty()
         override val personaId: String get() = saved?.personaId.orEmpty()
+        override val signedIn: Boolean get() = EaAuth.signedIn(app)
         override val persona: String get() = saved?.eaId?.ifEmpty { null } ?: saved?.displayName.orEmpty()
 
         override fun authCode(clientId: String, scope: String?): String? =
