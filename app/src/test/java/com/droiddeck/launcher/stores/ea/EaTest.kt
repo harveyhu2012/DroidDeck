@@ -210,6 +210,12 @@ class EaTest {
             EaLsx.answer(switched, profile)
             EaLsx.account = object : EaLsx.Account by LsxAccount { override val userId = "1000000000099" }
             assertEquals(emptyList<String>(), EaLsx.events(switched, profile))
+            EaLsx.answer(switched, profile)
+            assertEquals(2, EaLsx.events(switched, profile).size)
+            assertEquals(emptyList<String>(), EaLsx.events(switched, profile))
+            EaLsx.account = LsxAccount
+            EaLsx.answer(switched, profile)
+            assertEquals(2, EaLsx.events(switched, profile).size)
         } finally {
             EaLsx.account = null
         }

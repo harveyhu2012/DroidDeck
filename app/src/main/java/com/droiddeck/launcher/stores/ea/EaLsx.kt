@@ -203,7 +203,7 @@ object EaLsx {
         var key: ByteArray? = null
         @Volatile var trusted = false
         var pending: ByteArray? = null
-        var toldSignedIn = false
+        var toldUser = ""
         var profiledUser = ""
 
         /** A peer Android names as another app never gets account data; one Android cannot name is judged by its claim alone. */
@@ -346,10 +346,10 @@ object EaLsx {
             .replace(Regex("[^A-Za-z0-9_.: -]"), "?").take(MAX_NOTED_LENGTH)
 
     internal fun events(session: Session, m: Message): List<String> {
-        if (m.name != "GetProfile" || session.toldSignedIn || session.profiledUser.isEmpty()) return emptyList()
+        if (m.name != "GetProfile" || session.profiledUser.isEmpty() || session.profiledUser == session.toldUser) return emptyList()
         val who = account ?: return emptyList()
         if (!who.signedIn || who.userId != session.profiledUser) return emptyList()
-        session.toldSignedIn = true
+        session.toldUser = who.userId
         note("told the game its player is signed in")
         return listOf(
             tag("Login", "IsLoggedIn" to true, "UserIndex" to 0, "LoginReasonCode" to "ALREADY_ONLINE"),
