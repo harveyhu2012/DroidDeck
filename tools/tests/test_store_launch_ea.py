@@ -210,6 +210,54 @@ class EaHook(unittest.TestCase):
             self.assertEqual(kept, store.ea_client_paths(compat / 'pfx'))
             self.assertFalse((compat / 'pfx' / store.EA_OTHER_CLIENT).exists())
 
+    def test_a_client_path_lost_in_a_registry_repair_comes_back_while_the_ea_app_is_installed(self):
+        for installed in (True, False):
+            with self.subTest(installed=installed), tempfile.TemporaryDirectory() as tmp:
+                compat, reg, _ = self.ea_prefix(tmp, store.reg_escape(store.EA_CLIENT))
+                pfx = compat / 'pfx'
+                client = self.EA_APP.replace('\\\\', '\\')
+                kept = {key: client for key in store.ea_client_paths(pfx)}
+                (pfx / store.EA_OTHER_CLIENT).write_text(json.dumps(kept))
+                reg.write_text('WINE REGISTRY Version 2\n')
+                if installed:
+                    program = pfx / 'drive_c' / client.split('\\', 1)[1].replace('\\', '/')
+                    program.parent.mkdir(parents=True)
+                    program.write_text('')
+                with patch.object(store, 'repair_waits', return_value=False):
+                    store.ea_give_back_client(str(compat))
+                self.assertEqual(kept if installed else {}, store.ea_client_paths(pfx))
+                self.assertFalse((pfx / store.EA_OTHER_CLIENT).exists())
+
+    def test_the_kept_client_paths_stay_until_all_of_them_are_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat, _, _ = self.ea_prefix(tmp, store.reg_escape(store.EA_CLIENT))
+            pfx = compat / 'pfx'
+            kept = {key: 'C:\\EA.exe' for key in store.ea_client_paths(pfx)}
+            (pfx / store.EA_OTHER_CLIENT).write_text(json.dumps(kept))
+            with patch.object(store, 'wait_for_server', return_value=False):
+                store.ea_give_back_client(str(compat))
+            self.assertEqual(kept, store.ea_kept_clients(pfx))
+            with patch.object(store, 'repair_waits', return_value=True):
+                store.ea_give_back_client(str(compat))
+            self.assertEqual(kept, store.ea_kept_clients(pfx))
+            with patch.object(store, 'repair_waits', return_value=False):
+                store.ea_give_back_client(str(compat))
+            self.assertEqual(kept, store.ea_client_paths(pfx))
+            self.assertEqual({}, store.ea_kept_clients(pfx))
+
+    def test_a_failed_save_keeps_the_client_paths_saved_before(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat, reg, proton = self.ea_prefix(tmp, self.EA_APP)
+            pfx = compat / 'pfx'
+            saved = {'[Software\\\\Origin]': 'C:\\Old.exe'}
+            (pfx / store.EA_OTHER_CLIENT).write_text(json.dumps(saved))
+            before = reg.read_text()
+            with patch.object(store.os, 'replace', side_effect=OSError('no space')), \
+                    patch.object(store.subprocess, 'run', lambda *a, **k: self.fail('nothing is imported')):
+                self.assertEqual('import-failed', store.ea_registry(Path(tmp), {'id': 'Origin.OFR.50.1'}, str(compat), str(proton)))
+            self.assertEqual(saved, store.ea_kept_clients(pfx))
+            self.assertEqual(before, reg.read_text())
+
     def test_the_ea_apps_client_path_stays_while_nobody_is_signed_in(self):
         with tempfile.TemporaryDirectory() as tmp:
             compat, reg, proton = self.ea_prefix(tmp, self.EA_APP)

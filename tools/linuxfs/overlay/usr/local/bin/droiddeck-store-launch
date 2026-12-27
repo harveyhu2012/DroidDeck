@@ -1837,15 +1837,28 @@ def ea_kept_clients(pfx):
     return kept if isinstance(kept, dict) else {}
 
 
+def ea_client_installed(pfx, path):
+    drive, _, relative = path.partition("\\")
+    found = find_case(pfx / "drive_c", relative) if drive.lower() == "c:" else None
+    return found is not None and found.is_file()
+
+
 def ea_give_back_client(compat_data):
     pfx = Path(compat_data) / "pfx"
     kept = ea_kept_clients(pfx) if compat_data else {}
-    if not kept or not wait_for_server(pfx):
+    if not kept:
+        return
+    if not wait_for_server(pfx):
+        log("ea: the prefix is still in use, the EA app's client path goes back at a later launch")
         return
     current = ea_client_paths(pfx)
-    if all(set_value(pfx / "system.reg", key, "ClientPath", path) for key, path in kept.items() if current.get(key) == EA_CLIENT):
+    ours = {key: path for key, path in kept.items()
+            if current.get(key) == EA_CLIENT or (key not in current and ea_client_installed(pfx, path))}
+    if all([set_value(pfx / "system.reg", key, "ClientPath", path) for key, path in ours.items()]):
         (pfx / EA_OTHER_CLIENT).unlink(missing_ok=True)
         log("ea: the EA app's client path is back in the registry")
+    else:
+        log("ea: the EA app's client path is not fully back, a later launch tries again")
 
 
 def ea_registry(folder, sidecar, compat_data, proton, timeout=90, own=True):
@@ -1862,7 +1875,9 @@ def ea_registry(folder, sidecar, compat_data, proton, timeout=90, own=True):
         if not own and (others or kept):
             return "left-to-ea-app"
         if others:
-            (pfx / EA_OTHER_CLIENT).write_text(json.dumps({**kept, **others}))
+            part = pfx / (EA_OTHER_CLIENT + ".part")
+            part.write_text(json.dumps({**kept, **others}))
+            os.replace(part, pfx / EA_OTHER_CLIENT)
         elif marker.is_file() and marker.read_text() == stamp and (pfx / "system.reg").is_file():
             return "ready"
         with guest_tempdir("droiddeck-ea-") as tmp:
