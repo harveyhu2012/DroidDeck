@@ -1601,6 +1601,9 @@ def apply_gog_registry(folder, compat_data, proton, timeout=90, installation=Non
 
 EA_HARDWARE = ".droiddeck-ea-hw.json"
 EA_CLIENT = "C:\\Program Files (x86)\\Origin\\Origin.exe"
+EA_CLIENT_KEY = re.compile(r"(?i)\[Software\\\\(?:Wow6432Node\\\\)?(?:Origin|Electronic Arts\\\\(?:Origin|EA Desktop))\]")
+EA_CLIENT_PATH = re.compile(r'(?i)"ClientPath"=(?:str\([0-9]+\):)?"((?:[^"\\]|\\.)*)"')
+EA_OTHER_CLIENT = ".droiddeck-ea-other-client.json"
 EA_WMI = (
     ("boardManufacturer", "Win32_BaseBoard", "Manufacturer"),
     ("boardSerial", "Win32_BaseBoard", "SerialNumber"),
@@ -1786,6 +1789,7 @@ def ea_registry_entries(folder, sidecar):
     locale = str(extra.get("locale") or "en_US")
     entries = [
         ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "InstallSuccessful", "true"),
+        ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\EA Desktop", "ClientPath", EA_CLIENT),
         ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\Origin", "InstallSuccessful", "true"),
         ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Electronic Arts\\Origin", "ClientPath", EA_CLIENT),
         ("HKEY_LOCAL_MACHINE\\SOFTWARE\\Origin", "ClientPath", EA_CLIENT),
@@ -1812,7 +1816,39 @@ def ea_registry_entries(folder, sidecar):
     return entries
 
 
-def ea_registry(folder, sidecar, compat_data, proton, timeout=90):
+def ea_client_paths(pfx):
+    reg, paths, section = pfx / "system.reg", {}, None
+    if not reg.is_file():
+        return paths
+    for row in reg.read_text(errors="replace").splitlines():
+        if row.startswith("["):
+            key = row[:row.rfind("]") + 1]
+            section = key if EA_CLIENT_KEY.fullmatch(key) else None
+        elif section and (found := EA_CLIENT_PATH.match(row)):
+            paths[section] = re.sub(r"\\(.)", r"\1", found.group(1))
+    return paths
+
+
+def ea_kept_clients(pfx):
+    try:
+        kept = json.loads((pfx / EA_OTHER_CLIENT).read_text())
+    except (OSError, ValueError):
+        return {}
+    return kept if isinstance(kept, dict) else {}
+
+
+def ea_give_back_client(compat_data):
+    pfx = Path(compat_data) / "pfx"
+    kept = ea_kept_clients(pfx) if compat_data else {}
+    if not kept or not wait_for_server(pfx):
+        return
+    current = ea_client_paths(pfx)
+    if all(set_value(pfx / "system.reg", key, "ClientPath", path) for key, path in kept.items() if current.get(key) == EA_CLIENT):
+        (pfx / EA_OTHER_CLIENT).unlink(missing_ok=True)
+        log("ea: the EA app's client path is back in the registry")
+
+
+def ea_registry(folder, sidecar, compat_data, proton, timeout=90, own=True):
     if not compat_data or not proton or not Path(proton).is_file():
         return "no-proton"
     pfx = Path(compat_data) / "pfx"
@@ -1821,7 +1857,13 @@ def ea_registry(folder, sidecar, compat_data, proton, timeout=90):
     stamp = hashlib.sha256(text.encode("utf-8")).hexdigest()
     marker = pfx / (".droiddeck-ea-registry-" + re.sub(r"[^A-Za-z0-9._-]", "_", str(sidecar.get("id"))))
     try:
-        if marker.is_file() and marker.read_text() == stamp and (pfx / "system.reg").is_file():
+        others = {key: path for key, path in ea_client_paths(pfx).items() if path != EA_CLIENT}
+        kept = ea_kept_clients(pfx)
+        if not own and (others or kept):
+            return "left-to-ea-app"
+        if others:
+            (pfx / EA_OTHER_CLIENT).write_text(json.dumps({**kept, **others}))
+        elif marker.is_file() and marker.read_text() == stamp and (pfx / "system.reg").is_file():
             return "ready"
         with guest_tempdir("droiddeck-ea-") as tmp:
             source = Path(tmp) / "registry.reg"
@@ -1993,8 +2035,9 @@ def prepare_ea(folder, sidecar, compat_data, launch_dir, steam=None, settled=Tru
             request["steam"] = steam
         answer = ask(Path(launch_dir) / "stores", request, timeout=40.0)
     sidecar = sidecar_at(Path(folder)) or sidecar
+    own = steam is None or bool(answer and answer.get("ok"))
     log("ea %s prefix=%s stub=%s hardware=%s registry=%s touchup=%s" % (
-        game, made, stub, probe, ea_registry(folder, sidecar, compat_data, proton) if settled else "deferred",
+        game, made, stub, probe, ea_registry(folder, sidecar, compat_data, proton, own=own) if settled else "deferred",
         ea_touchup(folder, sidecar, compat_data, proton) if settled else "deferred"))
     if answer is None:
         log("ea %s session=no reason=%s" % (game, "timeout" if launch_dir else "no-channel"))
@@ -2636,6 +2679,8 @@ def main(argv):
             settled = settle_registry(compat_data, running_proton())
             rc = prepare_steam_ea(argv, compat_data, os.environ.get("DD_LAUNCH_DIR", ""), settled)
             if rc == 0:
+                if settled:
+                    ea_give_back_client(compat_data)
                 status = repair_ea_desktop_dir(compat_data)
                 if status:
                     log("ea desktop: " + status)

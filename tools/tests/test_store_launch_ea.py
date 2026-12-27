@@ -160,6 +160,67 @@ class EaHook(unittest.TestCase):
             self.assertEqual(asked['hardware'], probe)
             self.assertEqual((compat / 'pfx/drive_c/ProgramData/L/x.dlf').read_bytes(), b'z')
 
+    EA_APP = 'C:\\\\Program Files\\\\Electronic Arts\\\\EA Desktop\\\\EA Desktop\\\\EALauncher.exe'
+
+    def ea_prefix(self, tmp, client):
+        compat = Path(tmp) / 'compat'
+        (compat / 'pfx').mkdir(parents=True)
+        (compat / 'pfx/user.reg').write_text('')
+        reg = compat / 'pfx/system.reg'
+        rows = ['WINE REGISTRY Version 2']
+        for view in ('', 'Wow6432Node\\\\'):
+            for key in ('Origin', 'Electronic Arts\\\\Origin', 'Electronic Arts\\\\EA Desktop'):
+                rows += ['', '[Software\\\\%s%s] 1' % (view, key), '"ClientPath"="%s"' % client]
+        reg.write_text('\n'.join(rows) + '\n')
+        proton = Path(tmp) / 'proton'
+        proton.write_text('')
+        return compat, reg, proton
+
+    def test_a_client_path_changed_by_the_ea_app_installer_is_imported_again(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat, reg, proton = self.ea_prefix(tmp, self.EA_APP)
+            own = store.reg_escape(store.EA_CLIENT)
+            views = []
+
+            def fake_run(cmd, **kwargs):
+                views.append(cmd[5])
+                reg.write_text(reg.read_text().replace(self.EA_APP, own))
+                return subprocess.CompletedProcess(cmd, 0)
+
+            sidecar = {'id': 'Origin.OFR.50.1', 'title': 'Game'}
+            with patch.object(store.subprocess, 'run', fake_run):
+                self.assertEqual('written', store.ea_registry(Path(tmp), sidecar, str(compat), str(proton)))
+                self.assertEqual('ready', store.ea_registry(Path(tmp), sidecar, str(compat), str(proton)))
+                reg.write_text(reg.read_text().replace(own, self.EA_APP))
+                self.assertEqual('written', store.ea_registry(Path(tmp), sidecar, str(compat), str(proton)))
+            self.assertEqual(['/reg:32', '/reg:64'] * 2, views)
+            self.assertEqual({store.EA_CLIENT}, set(store.ea_client_paths(compat / 'pfx').values()))
+
+    def test_a_steam_game_left_to_the_ea_app_gets_the_ea_apps_client_path_back(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat, reg, proton = self.ea_prefix(tmp, store.reg_escape(store.EA_CLIENT))
+            client = self.EA_APP.replace('\\\\', '\\')
+            kept = {key: client for key in store.ea_client_paths(compat / 'pfx')}
+            self.assertEqual(6, len(kept))
+            (compat / 'pfx' / store.EA_OTHER_CLIENT).write_text(json.dumps(kept))
+            env = {'STEAM_COMPAT_DATA_PATH': str(compat), 'DD_STORE_PROTON': str(proton)}
+            with patch.dict('os.environ', env), patch.object(store, 'settle_registry', return_value=True), \
+                    patch.object(store, 'repair_waits', return_value=False), patch.object(store, 'prepare_steam_ea', return_value=0):
+                self.assertEqual(0, store.main(['steam2ea://launchgame/1233570']))
+            self.assertEqual(kept, store.ea_client_paths(compat / 'pfx'))
+            self.assertFalse((compat / 'pfx' / store.EA_OTHER_CLIENT).exists())
+
+    def test_the_ea_apps_client_path_stays_while_nobody_is_signed_in(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            compat, reg, proton = self.ea_prefix(tmp, self.EA_APP)
+            before = reg.read_text()
+            with patch.dict('os.environ', {'DD_STORE_PROTON': str(proton)}), \
+                    patch.object(store.subprocess, 'run', lambda *a, **k: self.fail('nothing is imported')), \
+                    patch.object(store, 'ea_hardware', return_value=({}, 'cached')), patch.object(store, 'ea_touchup', return_value='none'), \
+                    patch.object(store, 'ask', return_value={'ok': False, 'reason': 'signed-out'}):
+                store.prepare_ea(Path(tmp), {'id': 'Origin.OFR.50.1'}, str(compat), str(Path(tmp) / 'launch'), steam={'folder': tmp})
+            self.assertEqual(before, reg.read_text())
+
     def test_setup_waits_for_an_unfinished_registry_repair_and_the_session_is_still_made(self):
         with tempfile.TemporaryDirectory() as tmp:
             compat = Path(tmp) / 'compat'
