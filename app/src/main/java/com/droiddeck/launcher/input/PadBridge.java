@@ -1393,13 +1393,30 @@ public final class PadBridge {
             rawSticks[slot][JoyCon.RIGHT * 2] = 0f;
             rawSticks[slot][JoyCon.RIGHT * 2 + 1] = 0f;
         }
-        for (TouchSource source : touchSources.values()) clearRightStick(source.raw);
         if (open) publish();
     }
 
     private static void clearRightStick(PadState pad) {
         pad.rightX = 0f;
         pad.rightY = 0f;
+    }
+
+    public synchronized void magnifierRightStick(float[] out) {
+        float x = 0f;
+        float y = 0f;
+        float best = 0f;
+        for (TouchSource source : touchSources.values()) {
+            float sx = source.raw.rightX;
+            float sy = source.raw.rightY;
+            float mag = sx * sx + sy * sy;
+            if (mag > best) {
+                best = mag;
+                x = sx;
+                y = sy;
+            }
+        }
+        out[0] = x;
+        out[1] = y;
     }
 
     public static void rightStickAxes(MotionEvent event, Map<Integer, Boolean> layouts, float[] out) {
@@ -1664,7 +1681,6 @@ public final class PadBridge {
         if (magnifierActive) {
             clearRightStick(state);
             for (int slot = 1; slot < SLOTS; slot++) if (playerStates[slot] != null) clearRightStick(playerStates[slot]);
-            for (TouchSource source : touchSources.values()) clearRightStick(source.raw);
         }
         PadState output = physicalRoutes[0] == null ? state : physicalRoutes[0].route(state);
         boolean mouseRoute = (!touchSources.isEmpty() || touchMouseActive) && touchRoute != null && touchRoute.active();
@@ -1683,7 +1699,10 @@ public final class PadBridge {
             }
             output = combinedState;
         }
-        if (magnifierActive) clearRightStick(output);
+        if (magnifierActive) {
+            clearRightStick(output);
+            if (mouseRoute) clearRightStick(routedTouch);
+        }
         if (mouseRoute) touchRoute.accept(routedTouch);
         boolean guide = systemGuidePressed || qamChordActive || guideTapPressed || homeGuidePressed;
         boolean routedQam = output.isDown(PadState.QAM);
