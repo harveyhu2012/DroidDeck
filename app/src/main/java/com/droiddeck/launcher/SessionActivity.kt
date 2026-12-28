@@ -212,6 +212,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var magnifierPanY = 0f
     private var magnifierPanScheduled = false
     private var magnifierPanLastFrame = 0L
+    private var virtualL3PollScheduled = false
+    private var virtualL3RawDown = false
     private val magnifierStickLayouts = mutableMapOf<Int, Boolean>()
     private val magnifierStickAxes = FloatArray(2)
     private val magnifierTouchAxes = FloatArray(2)
@@ -291,6 +293,51 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         magnifierPanX = magnifierStickAxes[0]
         magnifierPanY = magnifierStickAxes[1]
         requestMagnifierPan()
+    }
+
+    private val virtualL3PollFrame = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            virtualL3PollScheduled = false
+            if (!magnifierL3DoubleTap || !SessionState.running) {
+                stopVirtualL3Poll()
+                return
+            }
+            val bridge = padBridge
+            val down = bridge?.virtualL3Down() == true
+            if (down != virtualL3RawDown) {
+                virtualL3RawDown = down
+                val now = SystemClock.uptimeMillis()
+                virtualL3DoubleTap.onEvent(KeyEvent(now, now,
+                    if (down) KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP,
+                    KeyEvent.KEYCODE_BUTTON_THUMBL, 0))
+            }
+            virtualL3PollScheduled = true
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    private fun syncVirtualL3Capture() {
+        val on = magnifierL3DoubleTap && SessionState.running
+        if (!on) {
+            stopVirtualL3Poll()
+            return
+        }
+        padBridge?.setMagnifierVirtualL3Capture(true)
+        if (!virtualL3PollScheduled) {
+            virtualL3PollScheduled = true
+            Choreographer.getInstance().postFrameCallback(virtualL3PollFrame)
+        }
+    }
+
+    private fun stopVirtualL3Poll() {
+        if (virtualL3PollScheduled) {
+            Choreographer.getInstance().removeFrameCallback(virtualL3PollFrame)
+            virtualL3PollScheduled = false
+        }
+        virtualL3RawDown = false
+        virtualL3DoubleTap.cancel()
+        padBridge?.setMagnifierVirtualL3Pressed(false)
+        padBridge?.setMagnifierVirtualL3Capture(false)
     }
 
     private fun applyGameZoom(value: Float) {
@@ -641,6 +688,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val l3DoubleTap = L3DoubleTap(
         windowMs = MAGNIFIER_DOUBLE_TAP_MS,
         forward = { event -> padBridge?.onKeyEvent(event) },
+        onDoubleTap = { toggleMagnifier() },
+    )
+    private val virtualL3DoubleTap = L3DoubleTap(
+        windowMs = MAGNIFIER_DOUBLE_TAP_MS,
+        forward = { event -> padBridge?.setMagnifierVirtualL3Pressed(event.action == KeyEvent.ACTION_DOWN) },
         onDoubleTap = { toggleMagnifier() },
     )
     private val backQamInput = com.droiddeck.launcher.input.BackQamInput(
@@ -1572,6 +1624,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                 magnifier = false
                 stopMagnifierPan()
                 padBridge?.setMagnifierActive(false)
+                syncVirtualL3Capture()
                 if (SessionState.running) {
                     gameZoom = SessionState.gameZoom
                     runCatching { WaylandCompositor.nativeSetZoom(gameZoom) }
@@ -2081,6 +2134,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         SessionPrefs.setMagnifierL3DoubleTap(this@SessionActivity, on)
         magnifierL3DoubleTap = on
         if (!on) l3DoubleTap.cancel()
+        syncVirtualL3Capture()
     }
     private val menuOnPicturePosition: (String) -> Unit = { position ->
         SessionPrefs.setPicturePosition(this@SessionActivity, picturePortrait(), position)
@@ -9006,6 +9060,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         inputMotion.stop()
         stopMagnifierPan()
         l3DoubleTap.cancel()
+        stopVirtualL3Poll()
         padBridge?.setMagnifierActive(false)
         padBridge?.setInputEnabled(false)
         physicalInputBindings?.close()

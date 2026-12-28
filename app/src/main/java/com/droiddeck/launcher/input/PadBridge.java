@@ -127,6 +127,8 @@ public final class PadBridge {
     private boolean vrStickTapPressed;
     private int vrStickTapGeneration;
     private boolean magnifierActive;
+    private boolean magnifierVirtualL3Capture;
+    private boolean magnifierVirtualL3Pressed;
     private boolean routedQamPressed;
     private int qamChordGeneration;
     private volatile Runnable onPlayerInput;
@@ -1189,6 +1191,10 @@ public final class PadBridge {
         qamChordGeneration++;
         if (inputRouter != null) inputRouter.releaseAll();
         if (inputRouter == null) for (TouchSource source : touchSources.values()) source.raw.clear();
+        else for (TouchSource source : touchSources.values()) {
+            clearRightStick(source.raw);
+            source.raw.press(PadState.L3, false);
+        }
         routedTouch.clear();
         DeckControls.INSTANCE.suspend();
         if (inputRouter == null) clearPlayerState(0);
@@ -1417,6 +1423,26 @@ public final class PadBridge {
         }
         out[0] = x;
         out[1] = y;
+    }
+
+    public synchronized void setMagnifierVirtualL3Capture(boolean capture) {
+        if (magnifierVirtualL3Capture == capture) return;
+        magnifierVirtualL3Capture = capture;
+        if (!capture) magnifierVirtualL3Pressed = false;
+        if (open) publish();
+    }
+
+    public synchronized void setMagnifierVirtualL3Pressed(boolean pressed) {
+        if (magnifierVirtualL3Pressed == pressed) return;
+        magnifierVirtualL3Pressed = pressed;
+        if (open) publish();
+    }
+
+    public synchronized boolean virtualL3Down() {
+        for (TouchSource source : touchSources.values()) {
+            if (source.raw.isDown(PadState.L3)) return true;
+        }
+        return false;
     }
 
     public static void rightStickAxes(MotionEvent event, Map<Integer, Boolean> layouts, float[] out) {
@@ -1683,6 +1709,7 @@ public final class PadBridge {
             for (int slot = 1; slot < SLOTS; slot++) if (playerStates[slot] != null) clearRightStick(playerStates[slot]);
         }
         PadState output = physicalRoutes[0] == null ? state : physicalRoutes[0].route(state);
+        boolean physicalL3 = output.isDown(PadState.L3);
         boolean mouseRoute = (!touchSources.isEmpty() || touchMouseActive) && touchRoute != null && touchRoute.active();
         touchMouseActive = mouseRoute && !touchSources.isEmpty();
         if (mouseRoute) routedTouch.clear();
@@ -1698,6 +1725,10 @@ public final class PadBridge {
                 } else combinedState.merge(touch);
             }
             output = combinedState;
+        }
+        if (magnifierVirtualL3Capture) {
+            output.press(PadState.L3, physicalL3 || magnifierVirtualL3Pressed);
+            if (mouseRoute) routedTouch.press(PadState.L3, physicalL3 || magnifierVirtualL3Pressed);
         }
         if (magnifierActive) {
             clearRightStick(output);
