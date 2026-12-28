@@ -81,6 +81,7 @@ static void vk_present_set_scale_mode(int mode, int alignment) {
     scale_changes++; scale_mode = mode; scale_alignment = alignment;
 }
 static void vk_present_set_zoom(float zoom) { (void)zoom; }
+static int vkp_zoom_pan_by(float dx, float dy) { (void)dx; (void)dy; return 0; }
 static void schedule_render(void) { renders++; }
 static void refresh_notify_rates(void) { rate_notifies++; }
 '''

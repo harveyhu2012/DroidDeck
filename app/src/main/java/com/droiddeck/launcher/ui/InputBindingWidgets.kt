@@ -35,6 +35,7 @@ internal fun commandLabel(command: InputCommand) = stringResource(when (command)
     InputCommand.QUICK_ACCESS -> R.string.input_command_qam
     InputCommand.GAME_ZOOM_IN -> R.string.input_command_zoom_in
     InputCommand.GAME_ZOOM_OUT -> R.string.input_command_zoom_out
+    InputCommand.TOGGLE_MAGNIFIER -> R.string.input_command_toggle_magnifier
 })
 
 @Composable

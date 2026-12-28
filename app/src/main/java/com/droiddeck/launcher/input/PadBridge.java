@@ -126,6 +126,7 @@ public final class PadBridge {
     private int guideTapGeneration;
     private boolean vrStickTapPressed;
     private int vrStickTapGeneration;
+    private boolean magnifierActive;
     private boolean routedQamPressed;
     private int qamChordGeneration;
     private volatile Runnable onPlayerInput;
@@ -845,6 +846,7 @@ public final class PadBridge {
             int[] stick = JoyCon.stickAxes(side, device, event.getSource());
             float x = event.getAxisValue(stick[0]);
             float y = event.getAxisValue(stick[1]);
+            if (magnifierActive && side == JoyCon.RIGHT) { x = 0f; y = 0f; }
             boolean chordStickInput = hasChordStickInput(x, y);
             retainStick(slot, side, x, y);
             projectSticks(slot);
@@ -860,6 +862,7 @@ public final class PadBridge {
         boolean rxRyStick = Boolean.TRUE.equals(rightStickUsesRxRy(event, device, rightStickLayouts));
         float rx = event.getAxisValue(rxRyStick ? MotionEvent.AXIS_RX : MotionEvent.AXIS_Z);
         float ry = event.getAxisValue(rxRyStick ? MotionEvent.AXIS_RY : MotionEvent.AXIS_RZ);
+        if (magnifierActive) { rx = 0f; ry = 0f; }
         retainStick(slot, JoyCon.LEFT, lx, ly);
         retainStick(slot, JoyCon.RIGHT, rx, ry);
         projectSticks(slot);
@@ -1377,6 +1380,34 @@ public final class PadBridge {
         writer.writePad(live);
     }
 
+    public synchronized void setMagnifierActive(boolean active) {
+        if (magnifierActive == active) return;
+        magnifierActive = active;
+        if (!active) {
+            if (open) publish();
+            return;
+        }
+        for (int slot = 0; slot < SLOTS; slot++) {
+            clearRightStick(stateFor(slot));
+            retainedSticks[slot] &= ~(1 << JoyCon.RIGHT);
+            rawSticks[slot][JoyCon.RIGHT * 2] = 0f;
+            rawSticks[slot][JoyCon.RIGHT * 2 + 1] = 0f;
+        }
+        for (TouchSource source : touchSources.values()) clearRightStick(source.raw);
+        if (open) publish();
+    }
+
+    private static void clearRightStick(PadState pad) {
+        pad.rightX = 0f;
+        pad.rightY = 0f;
+    }
+
+    public static void rightStickAxes(MotionEvent event, Map<Integer, Boolean> layouts, float[] out) {
+        boolean rxRy = Boolean.TRUE.equals(rightStickUsesRxRy(event, event.getDevice(), layouts));
+        out[0] = event.getAxisValue(rxRy ? MotionEvent.AXIS_RX : MotionEvent.AXIS_Z);
+        out[1] = event.getAxisValue(rxRy ? MotionEvent.AXIS_RY : MotionEvent.AXIS_RZ);
+    }
+
     public synchronized void triggerQam() {
         if (!builtinPad) return;
         if (!nativeQam()) {
@@ -1610,6 +1641,7 @@ public final class PadBridge {
             return;
         }
         PadState output = physicalRoutes[slot] == null ? playerStates[slot] : physicalRoutes[slot].route(playerStates[slot]);
+        if (magnifierActive) clearRightStick(output);
         FakeInputWriter player = playerWriters[slot];
         if (player == null) {
             player = new FakeInputWriter(fakeInputDir.getAbsolutePath(), slot);
@@ -1629,6 +1661,11 @@ public final class PadBridge {
 
     private void publish() {
         if (!builtinPad && !open && owners[0] == NO_CONTROLLER && partners[0] == NO_CONTROLLER) return;
+        if (magnifierActive) {
+            clearRightStick(state);
+            for (int slot = 1; slot < SLOTS; slot++) if (playerStates[slot] != null) clearRightStick(playerStates[slot]);
+            for (TouchSource source : touchSources.values()) clearRightStick(source.raw);
+        }
         PadState output = physicalRoutes[0] == null ? state : physicalRoutes[0].route(state);
         boolean mouseRoute = (!touchSources.isEmpty() || touchMouseActive) && touchRoute != null && touchRoute.active();
         touchMouseActive = mouseRoute && !touchSources.isEmpty();
@@ -1646,6 +1683,7 @@ public final class PadBridge {
             }
             output = combinedState;
         }
+        if (magnifierActive) clearRightStick(output);
         if (mouseRoute) touchRoute.accept(routedTouch);
         boolean guide = systemGuidePressed || qamChordActive || guideTapPressed || homeGuidePressed;
         boolean routedQam = output.isDown(PadState.QAM);

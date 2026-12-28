@@ -5068,6 +5068,10 @@ static void dispatch_input(int fd, int remaining) {
         case 14:
             atomic_store(&g_zoom_request_pending, 1);
             break;
+        case 15:
+            if (vkp_zoom_pan_by((float)m.p1 / 100000.0f, (float)m.p2 / 100000.0f))
+                schedule_render();
+            break;
         case 18: deliver_scene_pointer(m.p1, m.p2); break;
         case 20: stream_take(); break;
         case 21: if (!m.p1) stream_forget_all(); schedule_render(); break;
@@ -5131,6 +5135,19 @@ void droiddeck_wayland_set_zoom(int zoom_percent) {
     atomic_store(&g_zoom_request_percent, zoom_percent);
     atomic_store(&g_zoom_request_pending, 1);
     struct input_msg m = { 14, zoom_percent, 0, 0, 0 };
+    ssize_t n;
+    do {
+        n = write(g_input_pipe[1], &m, sizeof(m));
+    } while (n < 0 && errno == EINTR);
+    (void)n;
+}
+
+void droiddeck_wayland_pan_zoom(float dx, float dy) {
+    if (g_input_pipe[1] < 0) {
+        vkp_zoom_pan_by(dx, dy);
+        return;
+    }
+    struct input_msg m = { 15, (int)(dx * 100000.0f), (int)(dy * 100000.0f), 0, 0 };
     ssize_t n;
     do {
         n = write(g_input_pipe[1], &m, sizeof(m));

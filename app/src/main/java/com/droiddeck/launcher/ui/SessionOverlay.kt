@@ -308,6 +308,10 @@ class DrawerActions(
     val gameZoomAvailable: Boolean = false,
     val gameZoom: Float = 1.0f,
     val onGameZoom: (Float) -> Unit = {},
+    val magnifier: Boolean = false,
+    val onMagnifier: (Boolean) -> Unit = {},
+    val magnifierL3DoubleTap: Boolean = false,
+    val onMagnifierL3DoubleTap: (Boolean) -> Unit = {},
     val effects: ScreenEffects = ScreenEffects.OFF,
     val screenEffectsTarget: String = "auto",
     val screenEffectsTargets: List<Pair<String, String>> = emptyList(),
@@ -1083,7 +1087,19 @@ private fun DrawerDisplayPage(host: MenuHost, a: DrawerActions, track: (String) 
     val orientations = SessionPrefs.orientationOptions.map { (value, label) -> value to stringResource(label) }
     SettingsGroup(stringResource(R.string.drawer_page_display), key = "display",
         detail = summary(if (a.gameZoomAvailable) "${(a.gameZoom * 100.0f).toInt()}%" else null, orientations.labelOf(a.orientation))) {
-        if (a.gameZoomAvailable) GameZoomRow(a.gameZoom, track, a.onGameZoom)
+        if (a.gameZoomAvailable) {
+            GameZoomRow(a.gameZoom, track, a.onGameZoom)
+            SettingsRow(stringResource(R.string.magnifier_title), stringResource(R.string.magnifier_hint)) {
+                PadTextButton(onClick = { a.onMagnifier(!a.magnifier) }, modifier = track("magnifier")) {
+                    Text(stringResource(if (a.magnifier) R.string.magnifier_on else R.string.magnifier_off))
+                }
+            }
+            SettingsRow(stringResource(R.string.magnifier_l3_title), stringResource(R.string.magnifier_l3_hint)) {
+                PadTextButton(onClick = { a.onMagnifierL3DoubleTap(!a.magnifierL3DoubleTap) }, modifier = track("magnifier-l3")) {
+                    Text(stringResource(if (a.magnifierL3DoubleTap) R.string.magnifier_on else R.string.magnifier_off))
+                }
+            }
+        }
         ChoiceRow(host, "orientation", stringResource(R.string.setup_session_orientation), null,
             orientations, a.orientation, chipModifier = track("orientation"), onPick = a.onOrientation)
         ChoiceRow(host, "session-fullscreen", stringResource(R.string.setup_session_fullscreen),

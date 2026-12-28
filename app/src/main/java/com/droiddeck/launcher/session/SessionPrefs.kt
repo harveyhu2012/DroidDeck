@@ -496,6 +496,15 @@ object SessionPrefs {
         prefs(context).edit().apply { if (fps > 0) putInt(key, fps) else remove(key) }.apply()
     }
 
+    private const val MAGNIFIER_L3_DOUBLE_TAP = "magnifierL3DoubleTap"
+
+    fun magnifierL3DoubleTap(context: Context): Boolean =
+        prefs(context).getBoolean(MAGNIFIER_L3_DOUBLE_TAP, true)
+
+    fun setMagnifierL3DoubleTap(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(MAGNIFIER_L3_DOUBLE_TAP, on).apply()
+    }
+
     internal const val DRAWER_CORNER_TAP = "drawerCornerTap"
 
     fun drawerCornerTap(context: Context): Boolean =

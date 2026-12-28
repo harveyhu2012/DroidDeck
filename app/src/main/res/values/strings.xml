@@ -3243,6 +3243,12 @@
     <string name="game_zoom_hint">Adjust game magnification from 100% to 300%</string>
     <string name="game_zoom_title">Game zoom</string>
     <string name="game_zoom_value">%1$d%%</string>
+    <string name="magnifier_title">Magnifier</string>
+    <string name="magnifier_hint">Right stick pans the screen while magnified</string>
+    <string name="magnifier_l3_title">L3 double-tap magnifier</string>
+    <string name="magnifier_l3_hint">Quick toggle for the magnifier</string>
+    <string name="magnifier_on">On</string>
+    <string name="magnifier_off">Off</string>
     <string name="frame_gen_engine">Engine</string>
     <string name="frame_gen_use_global">Use global setting</string>
     <string name="display_integer_scaling">Integer scaling</string>

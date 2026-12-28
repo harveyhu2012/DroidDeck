@@ -1,5 +1,6 @@
 #include <jni.h>
 #include <errno.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <pthread.h>
@@ -24,6 +25,7 @@
 extern int droiddeck_wayland_run(void);
 extern void droiddeck_wayland_set_scale_mode(int mode, int alignment);
 extern void droiddeck_wayland_set_zoom(int zoom_percent);
+extern void droiddeck_wayland_pan_zoom(float dx, float dy);
 extern void droiddeck_wayland_send_pointer(int action, int x, int y);
 extern void droiddeck_wayland_send_touch(int action, int pointer_id, int x, int y);
 extern void droiddeck_wayland_send_pen(int flags, int x, int y);
@@ -561,6 +563,14 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetZoom(JNIEnv *env,
     if (!(zoom >= 1.0f)) zoom = 1.0f;
     if (zoom > 3.0f) zoom = 3.0f;
     droiddeck_wayland_set_zoom((int)(zoom * 100.0f + 0.5f));
+}
+
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativePanZoom(JNIEnv *env, jclass clazz, jfloat dx, jfloat dy) {
+    (void)env;
+    (void)clazz;
+    if (!isfinite(dx) || !isfinite(dy)) return;
+    droiddeck_wayland_pan_zoom(dx, dy);
 }
 
 

@@ -21,7 +21,7 @@ enum class InputControl(val id: String, val label: String, val dimensions: Int =
     }
 }
 
-enum class InputCommand { MENU, KEYBOARD, STEAM, QUICK_ACCESS, GAME_ZOOM_IN, GAME_ZOOM_OUT }
+enum class InputCommand { MENU, KEYBOARD, STEAM, QUICK_ACCESS, GAME_ZOOM_IN, GAME_ZOOM_OUT, TOGGLE_MAGNIFIER }
 
 sealed interface InputAction {
     data class Native(val target: InputControl? = null) : InputAction

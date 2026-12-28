@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import android.view.Choreographer
 import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -96,6 +97,7 @@ import com.droiddeck.launcher.input.InputRole
 import com.droiddeck.launcher.input.boundedInputGameKey
 import com.droiddeck.launcher.input.InputControl
 import com.droiddeck.launcher.input.InputMotion
+import com.droiddeck.launcher.input.L3DoubleTap
 import com.droiddeck.launcher.input.HeldInput
 import com.droiddeck.launcher.input.DeckControls
 import com.droiddeck.launcher.input.PadBridge
@@ -203,7 +205,110 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         config.orientation == android.content.res.Configuration.ORIENTATION_PORTRAIT
     private var integerScaling by mutableStateOf(false)
     private var gameZoom by mutableStateOf(SessionState.gameZoom)
+    private var magnifier by mutableStateOf(false)
+    private var magnifierRestoreZoom = 1.0f
+    private var magnifierL3DoubleTap by mutableStateOf(true)
+    private var magnifierPanX = 0f
+    private var magnifierPanY = 0f
+    private var magnifierPanScheduled = false
+    private var magnifierPanLastFrame = 0L
+    private val magnifierStickLayouts = mutableMapOf<Int, Boolean>()
+    private val magnifierStickAxes = FloatArray(2)
     private var avoidNotch = false
+
+    private fun magnifierPanAllowed() = resumed && !isDestroyed && !pipUi && !menuOwnsController &&
+        !pcKeyboardOpen && !achievementsOpen && !inputSettingsOpen && !gestureSettingsOpen &&
+        !SessionState.suspended && !(::loading.isInitialized && (loading.visible || loading.ended))
+
+    private val magnifierPanFrame = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            magnifierPanScheduled = false
+            if (!magnifier || !magnifierPanAllowed()) {
+                magnifierPanX = 0f
+                magnifierPanY = 0f
+                return
+            }
+            val x = magnifierPanX
+            val y = magnifierPanY
+            if (x == 0f && y == 0f) return
+            val last = magnifierPanLastFrame
+            magnifierPanLastFrame = frameTimeNanos
+            val dt = if (last == 0L) 0f else ((frameTimeNanos - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
+            if (dt > 0f) runCatching {
+                WaylandCompositor.nativePanZoom(x * MAGNIFIER_PAN_SPEED * dt, y * MAGNIFIER_PAN_SPEED * dt)
+            }
+            magnifierPanScheduled = true
+            Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    private fun requestMagnifierPan() {
+        if (magnifierPanScheduled) return
+        magnifierPanScheduled = true
+        magnifierPanLastFrame = 0L
+        Choreographer.getInstance().postFrameCallback(magnifierPanFrame)
+    }
+
+    private fun stopMagnifierPan() {
+        magnifierPanX = 0f
+        magnifierPanY = 0f
+        if (magnifierPanScheduled) {
+            Choreographer.getInstance().removeFrameCallback(magnifierPanFrame)
+            magnifierPanScheduled = false
+        }
+    }
+
+    private fun updateMagnifierPan(event: MotionEvent) {
+        if (!magnifier || !magnifierPanAllowed()) return
+        if (!PadBridge.isControllerMotionEvent(event) || !event.isFromSource(InputDevice.SOURCE_JOYSTICK)) return
+        if (event.actionMasked != MotionEvent.ACTION_MOVE) return
+        PadBridge.rightStickAxes(event, magnifierStickLayouts, magnifierStickAxes)
+        var x = magnifierStickAxes[0]
+        var y = magnifierStickAxes[1]
+        val radius = kotlin.math.hypot(x.toDouble(), y.toDouble()).toFloat()
+        if (radius < MAGNIFIER_PAN_DEADZONE) {
+            x = 0f
+            y = 0f
+        } else {
+            val scale = ((radius - MAGNIFIER_PAN_DEADZONE) / (1f - MAGNIFIER_PAN_DEADZONE)).coerceIn(0f, 1f) / radius
+            x *= scale
+            y *= scale
+        }
+        magnifierPanX = x
+        magnifierPanY = y
+        if (x != 0f || y != 0f) requestMagnifierPan() else stopMagnifierPan()
+    }
+
+    private fun applyGameZoom(value: Float) {
+        gameZoom = value.coerceIn(1.0f, 3.0f)
+        SessionState.gameZoom = gameZoom
+        runCatching { WaylandCompositor.nativeSetZoom(gameZoom) }
+    }
+
+    private fun setGameZoom(value: Float) {
+        val zoom = value.coerceIn(1.0f, 3.0f)
+        if (magnifier && zoom <= 1.0f) {
+            magnifier = false
+            stopMagnifierPan()
+            padBridge?.setMagnifierActive(false)
+            magnifierRestoreZoom = 1.0f
+        }
+        applyGameZoom(zoom)
+    }
+
+    private fun toggleMagnifier() {
+        if (magnifier) {
+            magnifier = false
+            stopMagnifierPan()
+            padBridge?.setMagnifierActive(false)
+            applyGameZoom(magnifierRestoreZoom)
+        } else {
+            magnifierRestoreZoom = gameZoom
+            magnifier = true
+            applyGameZoom(maxOf(gameZoom, MAGNIFIER_ZOOM))
+            padBridge?.setMagnifierActive(true)
+        }
+    }
 
     private fun applyNotchInset(insets: android.view.WindowInsets? = window.decorView.rootWindowInsets) {
         if (!::sessionRoot.isInitialized) return
@@ -299,16 +404,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     InputCommand.KEYBOARD -> if (role == InputRole.PRIMARY || secondScreenPresentation?.showKeyboard() != true) togglePcKeyboard()
                     InputCommand.STEAM -> tapSteamButton()
                     InputCommand.QUICK_ACCESS -> tapQam()
-                    InputCommand.GAME_ZOOM_IN -> {
-                        gameZoom = (gameZoom + 0.25f).coerceAtMost(3.0f)
-                        SessionState.gameZoom = gameZoom
-                        runCatching { WaylandCompositor.nativeSetZoom(gameZoom) }
-                    }
-                    InputCommand.GAME_ZOOM_OUT -> {
-                        gameZoom = (gameZoom - 0.25f).coerceAtLeast(1.0f)
-                        SessionState.gameZoom = gameZoom
-                        runCatching { WaylandCompositor.nativeSetZoom(gameZoom) }
-                    }
+                    InputCommand.GAME_ZOOM_IN -> setGameZoom(gameZoom + 0.25f)
+                    InputCommand.GAME_ZOOM_OUT -> setGameZoom(gameZoom - 0.25f)
+                    InputCommand.TOGGLE_MAGNIFIER -> toggleMagnifier()
                 }
             }
         }
@@ -524,6 +622,11 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         atOnce = { backTapsAtOnce },
         onTap = { performBackAction(double = it) },
         sameAction = { SessionState.mode != SessionService.MODE_STEAM },
+    )
+    private val l3DoubleTap = L3DoubleTap(
+        windowMs = MAGNIFIER_DOUBLE_TAP_MS,
+        forward = { event -> padBridge?.onKeyEvent(event) },
+        onDoubleTap = { toggleMagnifier() },
     )
     private val backQamInput = com.droiddeck.launcher.input.BackQamInput(
         setPressed = { padBridge?.setBackQamPressed(it) },
@@ -1072,6 +1175,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             refreshSecondScreenDisplays()
         }
         override fun onInputDeviceRemoved(deviceId: Int) {
+            stopMagnifierPan()
             physicalShortcuts.onDeviceRemoved(deviceId)
             penStream.deviceRemoved(deviceId)
             palmGate.deviceRemoved(deviceId, SystemClock.uptimeMillis())
@@ -1449,6 +1553,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         setContent {
             androidx.compose.runtime.CompositionLocalProvider(com.droiddeck.launcher.ui.LocalWindowKeyboard provides windowKeyboard) {
             androidx.compose.runtime.LaunchedEffect(SessionState.running, SessionState.sessionId) {
+                magnifier = false
+                stopMagnifierPan()
+                padBridge?.setMagnifierActive(false)
                 if (SessionState.running) {
                     gameZoom = SessionState.gameZoom
                     runCatching { WaylandCompositor.nativeSetZoom(gameZoom) }
@@ -1952,10 +2059,12 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val menuOnHudOrder: (Map<String, Boolean>, List<String>) -> Unit = { switches, order -> hudConfig = DroidDeckHudConfig.choose(this@SessionActivity, switches, order); hud.applyConfig() }
     private val menuOnHudReset: () -> Unit = { hudConfig = DroidDeckHudConfig.reset(this@SessionActivity); hud.applyConfig() }
     private val menuOnHudOrderReset: () -> Unit = { hudConfig = DroidDeckHudConfig.clearOrder(this@SessionActivity); hud.applyConfig() }
-    private val menuOnGameZoom: (Float) -> Unit = { value ->
-        gameZoom = value.coerceIn(1.0f, 3.0f)
-        SessionState.gameZoom = gameZoom
-        runCatching { WaylandCompositor.nativeSetZoom(gameZoom) }
+    private val menuOnGameZoom: (Float) -> Unit = { value -> setGameZoom(value) }
+    private val menuOnMagnifier: (Boolean) -> Unit = { on -> if (on != magnifier) toggleMagnifier() }
+    private val menuOnMagnifierL3DoubleTap: (Boolean) -> Unit = { on ->
+        SessionPrefs.setMagnifierL3DoubleTap(this@SessionActivity, on)
+        magnifierL3DoubleTap = on
+        if (!on) l3DoubleTap.cancel()
     }
     private val menuOnPicturePosition: (String) -> Unit = { position ->
         SessionPrefs.setPicturePosition(this@SessionActivity, picturePortrait(), position)
@@ -2307,6 +2416,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             gameZoomAvailable = SessionState.running,
             gameZoom = gameZoom,
             onGameZoom = menuOnGameZoom,
+            magnifier = magnifier,
+            onMagnifier = menuOnMagnifier,
+            magnifierL3DoubleTap = magnifierL3DoubleTap,
+            onMagnifierL3DoubleTap = menuOnMagnifierL3DoubleTap,
             picturePosition = picturePosition,
             onPicturePosition = menuOnPicturePosition,
             integerScaling = integerScaling,
@@ -3355,6 +3468,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         unfoldedControlsWithController = SessionPrefs.unfoldedControlsWithController(this)
         picturePosition = SessionPrefs.picturePosition(this, picturePortrait())
         integerScaling = SessionPrefs.integerScaling(this)
+        magnifierL3DoubleTap = SessionPrefs.magnifierL3DoubleTap(this)
         avoidNotch = SessionPrefs.avoidNotch(this)
         applyNotchInset()
         hudOn = SessionPrefs.hudEnabled(this)
@@ -4414,6 +4528,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
 
     private fun releasePads(keepBackTap: Boolean = false) {
         inputMotion.stop()
+        stopMagnifierPan()
+        l3DoubleTap.cancel()
         physicalInputBindings?.release()
         airTriggerInput?.release()
         com.droiddeck.launcher.input.HomeButtonShortcuts.cancel(this)
@@ -4809,6 +4925,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             }
             return true
         }
+        if (magnifierL3DoubleTap && fromController && event.keyCode == KeyEvent.KEYCODE_BUTTON_THUMBL &&
+            SessionState.running && physicalInputAccepted() && !padMouseMode()) {
+            if (l3DoubleTap.onEvent(event)) return true
+        }
         val resumeKey = event.keyCode == KeyEvent.KEYCODE_BUTTON_A || event.keyCode == KeyEvent.KEYCODE_BUTTON_START ||
             event.keyCode == KeyEvent.KEYCODE_BUTTON_MODE || HomeGuideInput.isHome(event.keyCode)
         val resumeKeyId = event.deviceId to event.keyCode
@@ -4910,6 +5030,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
         notePalmPen(event)
         if (pipUi) return true
+        if (magnifier) updateMagnifierPan(event)
         notePress(event)
         if (event.actionMasked == MotionEvent.ACTION_BUTTON_PRESS) recaptureOnClick(event)
         if (PadBridge.isControllerMotionEvent(event) && (menuOwnsController || pcKeyboardOpen || achievementsOpen || inputSettingsOpen || gestureSettingsOpen || SessionState.suspended)) {
@@ -8076,6 +8197,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         com.droiddeck.launcher.input.HomeButtonShortcuts.detach(this)
         if (runtimeRemovalBlocked) return
         physicalShortcuts.clear()
+        stopMagnifierPan()
+        l3DoubleTap.cancel()
         backQamInput.cancel()
         backTaps.cancel()
         mouseBackInput.cancel()
@@ -8865,6 +8988,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         handCamera?.stop()
         handCamera = null
         inputMotion.stop()
+        stopMagnifierPan()
+        l3DoubleTap.cancel()
+        padBridge?.setMagnifierActive(false)
         padBridge?.setInputEnabled(false)
         physicalInputBindings?.close()
         airTriggerInput?.close()
@@ -8993,6 +9119,10 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         private const val PAUSED_FRAME_REDRAW_MS = 150L
         private const val BOTTOM_RECOVERY_MS = 1_000L
         private const val BOTTOM_RECOVERY_TRIES = 3
+        private const val MAGNIFIER_ZOOM = 2.0f
+        private const val MAGNIFIER_DOUBLE_TAP_MS = 320L
+        private const val MAGNIFIER_PAN_SPEED = 1.0f
+        private const val MAGNIFIER_PAN_DEADZONE = 0.18f
         private const val TAG = "SessionActivity"
         private val frameGenGlobalLock = Any()
         private val frameGenGlobalGeneration = java.util.concurrent.atomic.AtomicLong(0L)

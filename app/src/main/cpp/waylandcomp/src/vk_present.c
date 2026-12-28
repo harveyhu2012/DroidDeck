@@ -537,6 +537,67 @@ void vk_present_set_zoom(float zoom) {
     pthread_mutex_unlock(&g_map_lock);
 }
 
+int vkp_zoom_pan_by(float dx, float dy) {
+    float next_x, next_y, image_w, image_h;
+    int changed;
+
+    pthread_mutex_lock(&g_map_lock);
+    if (!g_map.valid || g_map.zoom != g_zoom || g_map.mode != g_mode ||
+        g_map.align != g_align || g_zoom <= 1.0f || g_zoom > 3.0f ||
+        g_map.scene_w <= 0 || g_map.scene_h <= 0 ||
+        g_map.rw <= 0 || g_map.rh <= 0 ||
+        g_map.base_kx <= 0.0f || g_map.base_ky <= 0.0f ||
+        g_map.kx <= 0.0f || g_map.ky <= 0.0f ||
+        !isfinite(g_map.kx) || !isfinite(g_map.ky) ||
+        !isfinite(g_map.off_x) || !isfinite(g_map.off_y) ||
+        !isfinite(dx) || !isfinite(dy)) {
+        pthread_mutex_unlock(&g_map_lock);
+        return 0;
+    }
+
+    next_x = g_map.off_x - dx * g_map.rw;
+    next_y = g_map.off_y - dy * g_map.rh;
+    image_w = g_map.scene_w * g_map.kx;
+    image_h = g_map.scene_h * g_map.ky;
+
+    if (image_w > g_map.rw) {
+        float min_x = (float)g_map.rx + g_map.rw - image_w;
+        if (next_x < min_x) next_x = min_x;
+        if (next_x > (float)g_map.rx) next_x = (float)g_map.rx;
+    } else {
+        next_x = g_map.off_x;
+    }
+    if (image_h > g_map.rh) {
+        float min_y = (float)g_map.ry + g_map.rh - image_h;
+        if (next_y < min_y) next_y = min_y;
+        if (next_y > (float)g_map.ry) next_y = (float)g_map.ry;
+    } else {
+        next_y = g_map.off_y;
+    }
+
+    if (!isfinite(next_x) || !isfinite(next_y)) {
+        pthread_mutex_unlock(&g_map_lock);
+        return 0;
+    }
+    changed = fabsf(next_x - g_map.off_x) >= 0.01f ||
+              fabsf(next_y - g_map.off_y) >= 0.01f;
+    if (!changed) {
+        pthread_mutex_unlock(&g_map_lock);
+        return 0;
+    }
+
+    g_map.off_x = next_x;
+    g_map.off_y = next_y;
+    pthread_mutex_lock(&g_game_picture_lock);
+    g_game_picture_rect[0] = g_map.off_x;
+    g_game_picture_rect[1] = g_map.off_y;
+    g_game_picture_rect[2] = g_map.off_x + g_map.scene_w * g_map.kx;
+    g_game_picture_rect[3] = g_map.off_y + g_map.scene_h * g_map.ky;
+    pthread_mutex_unlock(&g_game_picture_lock);
+    pthread_mutex_unlock(&g_map_lock);
+    return 1;
+}
+
 static const char *mode_name(int m) {
     switch (m) {
     case VKP_MODE_OFF: return "off (letterbox)";

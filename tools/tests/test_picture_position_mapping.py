@@ -21,7 +21,8 @@ class GameTopMappingTest(unittest.TestCase):
             start = source.index(signature)
             return source[start:source.index('\n}\n', start) + 3]
         funcs = '\n'.join(function(name) for name in ['static const char *mode_name(',
-            'static const char *align_name(', 'static void update_map(', 'int vkp_output_to_scene(', 'int vkp_game_picture_rect('])
+            'static const char *align_name(', 'static void update_map(', 'int vkp_output_to_scene(', 'int vkp_game_picture_rect(',
+            'int vkp_zoom_pan_by('])
         with tempfile.TemporaryDirectory() as tmp:
             tmp = Path(tmp)
             code = '#include <assert.h>\n#include <math.h>\n#include <stdio.h>\n#include <string.h>\n#include <pthread.h>\n'
@@ -78,6 +79,18 @@ int main(void) {
     g_extent.width = 2480; g_extent.height = 1394;
     g_align = VKP_ALIGN_TOP; update_map(1280, 720);
     assert(g_map.rh == 697 && g_map.ry == 0);
+    g_extent.width = 1920; g_extent.height = 1080;
+    g_mode = VKP_MODE_STRETCH; g_align = VKP_ALIGN_CENTER; g_zoom = 2.0f;
+    update_map(1280, 720);
+    assert(vkp_zoom_pan_by(0.25f, 0.0f));
+    near(g_map.off_x, -1440); near(g_map.off_y, -540);
+    assert(vkp_zoom_pan_by(10.0f, 0.0f));
+    near(g_map.off_x, -1920);
+    assert(vkp_zoom_pan_by(-10.0f, -10.0f));
+    near(g_map.off_x, 0); near(g_map.off_y, 0);
+    assert(!vkp_zoom_pan_by(0.0f, 0.0f));
+    g_zoom = 1.0f; update_map(1280, 720);
+    assert(!vkp_zoom_pan_by(0.5f, 0.5f));
     puts("PASS");
 }
 '''

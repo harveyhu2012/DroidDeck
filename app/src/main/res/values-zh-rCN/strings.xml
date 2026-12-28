@@ -4613,6 +4613,12 @@
     <string name="game_zoom_hint">在 100% 到 300% 之间调整游戏放大倍数</string>
     <string name="game_zoom_title">游戏缩放</string>
     <string name="game_zoom_value">%1$d%%</string>
+    <string name="magnifier_title">屏幕放大镜</string>
+    <string name="magnifier_hint">放大时用右摇杆滚动画面</string>
+    <string name="magnifier_l3_title">双击 L3 开关放大镜</string>
+    <string name="magnifier_l3_hint">快速开关屏幕放大</string>
+    <string name="magnifier_on">开</string>
+    <string name="magnifier_off">关</string>
     <string name="frame_gen_engine">引擎</string>
     <string name="frame_gen_use_global">使用全局设置</string>
     <string name="cloud_partial">部分存档未同步 · %1$s</string>
