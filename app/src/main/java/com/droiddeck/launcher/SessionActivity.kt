@@ -214,6 +214,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private var magnifierPanLastFrame = 0L
     private val magnifierStickLayouts = mutableMapOf<Int, Boolean>()
     private val magnifierStickAxes = FloatArray(2)
+    private val magnifierTouchAxes = FloatArray(2)
     private var avoidNotch = false
 
     private fun magnifierPanAllowed() = resumed && !isDestroyed && !pipUi && !menuOwnsController &&
@@ -223,19 +224,42 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val magnifierPanFrame = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
             magnifierPanScheduled = false
-            if (!magnifier || !magnifierPanAllowed()) {
+            if (!magnifier) {
                 magnifierPanX = 0f
                 magnifierPanY = 0f
+                magnifierPanLastFrame = 0L
                 return
             }
-            val x = magnifierPanX
-            val y = magnifierPanY
-            if (x == 0f && y == 0f) return
-            val last = magnifierPanLastFrame
-            magnifierPanLastFrame = frameTimeNanos
-            val dt = if (last == 0L) 0f else ((frameTimeNanos - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
-            if (dt > 0f) runCatching {
-                WaylandCompositor.nativePanZoom(x * MAGNIFIER_PAN_SPEED * dt, y * MAGNIFIER_PAN_SPEED * dt)
+            if (!magnifierPanAllowed()) {
+                magnifierPanLastFrame = 0L
+                magnifierPanScheduled = true
+                Choreographer.getInstance().postFrameCallback(this)
+                return
+            }
+            var x = magnifierPanX
+            var y = magnifierPanY
+            padBridge?.magnifierRightStick(magnifierTouchAxes)
+            val tx = magnifierTouchAxes[0]
+            val ty = magnifierTouchAxes[1]
+            if (tx * tx + ty * ty > x * x + y * y) {
+                x = tx
+                y = ty
+            }
+            val radius = kotlin.math.hypot(x.toDouble(), y.toDouble()).toFloat()
+            if (radius < MAGNIFIER_PAN_DEADZONE) {
+                x = 0f
+                y = 0f
+                magnifierPanLastFrame = 0L
+            } else {
+                val scale = ((radius - MAGNIFIER_PAN_DEADZONE) / (1f - MAGNIFIER_PAN_DEADZONE)).coerceIn(0f, 1f) / radius
+                x *= scale
+                y *= scale
+                val last = magnifierPanLastFrame
+                magnifierPanLastFrame = frameTimeNanos
+                val dt = if (last == 0L) 0f else ((frameTimeNanos - last) / 1_000_000_000f).coerceIn(0f, 0.05f)
+                if (dt > 0f) runCatching {
+                    WaylandCompositor.nativePanZoom(x * MAGNIFIER_PAN_SPEED * dt, y * MAGNIFIER_PAN_SPEED * dt)
+                }
             }
             magnifierPanScheduled = true
             Choreographer.getInstance().postFrameCallback(this)
@@ -252,6 +276,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private fun stopMagnifierPan() {
         magnifierPanX = 0f
         magnifierPanY = 0f
+        magnifierPanLastFrame = 0L
         if (magnifierPanScheduled) {
             Choreographer.getInstance().removeFrameCallback(magnifierPanFrame)
             magnifierPanScheduled = false
@@ -263,20 +288,9 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         if (!PadBridge.isControllerMotionEvent(event) || !event.isFromSource(InputDevice.SOURCE_JOYSTICK)) return
         if (event.actionMasked != MotionEvent.ACTION_MOVE) return
         PadBridge.rightStickAxes(event, magnifierStickLayouts, magnifierStickAxes)
-        var x = magnifierStickAxes[0]
-        var y = magnifierStickAxes[1]
-        val radius = kotlin.math.hypot(x.toDouble(), y.toDouble()).toFloat()
-        if (radius < MAGNIFIER_PAN_DEADZONE) {
-            x = 0f
-            y = 0f
-        } else {
-            val scale = ((radius - MAGNIFIER_PAN_DEADZONE) / (1f - MAGNIFIER_PAN_DEADZONE)).coerceIn(0f, 1f) / radius
-            x *= scale
-            y *= scale
-        }
-        magnifierPanX = x
-        magnifierPanY = y
-        if (x != 0f || y != 0f) requestMagnifierPan() else stopMagnifierPan()
+        magnifierPanX = magnifierStickAxes[0]
+        magnifierPanY = magnifierStickAxes[1]
+        requestMagnifierPan()
     }
 
     private fun applyGameZoom(value: Float) {
@@ -307,6 +321,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             magnifier = true
             applyGameZoom(maxOf(gameZoom, MAGNIFIER_ZOOM))
             padBridge?.setMagnifierActive(true)
+            requestMagnifierPan()
         }
     }
 
@@ -1175,7 +1190,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
             refreshSecondScreenDisplays()
         }
         override fun onInputDeviceRemoved(deviceId: Int) {
-            stopMagnifierPan()
+            magnifierPanX = 0f
+            magnifierPanY = 0f
             physicalShortcuts.onDeviceRemoved(deviceId)
             penStream.deviceRemoved(deviceId)
             palmGate.deviceRemoved(deviceId, SystemClock.uptimeMillis())
