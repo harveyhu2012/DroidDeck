@@ -285,7 +285,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
         runCatching { WaylandCompositor.nativeSetZoom(gameZoom) }
     }
 
-    private fun setGameZoom(value: Float) {
+    private fun changeGameZoom(value: Float) {
         val zoom = value.coerceIn(1.0f, 3.0f)
         if (magnifier && zoom <= 1.0f) {
             magnifier = false
@@ -404,8 +404,8 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
                     InputCommand.KEYBOARD -> if (role == InputRole.PRIMARY || secondScreenPresentation?.showKeyboard() != true) togglePcKeyboard()
                     InputCommand.STEAM -> tapSteamButton()
                     InputCommand.QUICK_ACCESS -> tapQam()
-                    InputCommand.GAME_ZOOM_IN -> setGameZoom(gameZoom + 0.25f)
-                    InputCommand.GAME_ZOOM_OUT -> setGameZoom(gameZoom - 0.25f)
+                    InputCommand.GAME_ZOOM_IN -> changeGameZoom(gameZoom + 0.25f)
+                    InputCommand.GAME_ZOOM_OUT -> changeGameZoom(gameZoom - 0.25f)
                     InputCommand.TOGGLE_MAGNIFIER -> toggleMagnifier()
                 }
             }
@@ -2059,7 +2059,7 @@ class SessionActivity : ComponentActivity(), SurfaceHolder.Callback, com.droidde
     private val menuOnHudOrder: (Map<String, Boolean>, List<String>) -> Unit = { switches, order -> hudConfig = DroidDeckHudConfig.choose(this@SessionActivity, switches, order); hud.applyConfig() }
     private val menuOnHudReset: () -> Unit = { hudConfig = DroidDeckHudConfig.reset(this@SessionActivity); hud.applyConfig() }
     private val menuOnHudOrderReset: () -> Unit = { hudConfig = DroidDeckHudConfig.clearOrder(this@SessionActivity); hud.applyConfig() }
-    private val menuOnGameZoom: (Float) -> Unit = { value -> setGameZoom(value) }
+    private val menuOnGameZoom: (Float) -> Unit = { value -> changeGameZoom(value) }
     private val menuOnMagnifier: (Boolean) -> Unit = { on -> if (on != magnifier) toggleMagnifier() }
     private val menuOnMagnifierL3DoubleTap: (Boolean) -> Unit = { on ->
         SessionPrefs.setMagnifierL3DoubleTap(this@SessionActivity, on)
